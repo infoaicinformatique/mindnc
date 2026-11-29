@@ -1,0 +1,302 @@
+import io
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from pbkb.answer import ClaudeOptions, answer
+from pbkb.calc import CalcError, apply_calc_blocks, run_block
+from pbkb.claude import ClaudeClient, filter_hits, redact, should_escalate
+from pbkb.extract import Page
+from pbkb.facts import (Fact, FactStore, attr_key, entity_key, facts_from_dxf_text, parse_json_facts, tiles,
+                        value_key, vote)
+from pbkb.fiches import draft_fiche, fiche_facts, fiche_pages, parse_fiche
+from pbkb.ingest import Processors, State, run_ingest
+from pbkb.reliability import FactEngine
+from pbkb.store import Hit
+from pbkb.summary import build_summary, write_summary
+
+from conftest import FakeEmbedder, FakeNextcloud, make_pdf
+
+FICHE = """---
+type: équipement
+nom: Switch baie B2
+alias: [SW-B2]
+statut: validé
+valeurs:
+  adresse IP: 10.0.12.5
+  emplacement: Local technique niveau -1
+sources: [reseau.dxf]
+validé_par: jdupont
+mise_à_jour: 2026-11-29
+---
+Redémarrage : voir procédure.
+"""
+
+
+# ------------------------------------------------------------- normalisation et vote
+
+def test_normalisation():
+    assert value_key("2,85 m") == value_key("2850 mm") == value_key("285 cm") == "2850 mm"
+    assert value_key("010.000.012.005") == value_key(" 10.0.12.5 ") == "10.0.12.5"
+    assert value_key("4,20") == value_key("4.2")
+    assert attr_key("Adresse IP") == attr_key("@IP") == "ip"
+    assert attr_key("HSP") == "hauteur sous plafond" and attr_key("Réf.") == "reference"
+    assert entity_key("Switch  Baie-B2") == entity_key("switch baie b2") == "switch-baie-b2"
+
+
+def F(e, a, v):
+    return Fact(e, a, v)
+
+
+def test_vote_rules():
+    agree = vote({"vision": [F("SW-B2", "IP", "10.0.12.5")], "zoom": [F("sw-b2", "adresse IP", "10.0.12.5")],
+                  "lecture": [F("SW-B2", "ip", "10.0.12.8")]})
+    assert len(agree) == 1 and agree[0].status == "confirmée" and agree[0].value == "10.0.12.5"
+    assert agree[0].readers == ["vision", "zoom"] and agree[0].alternatives == ["10.0.12.8"]
+
+    tie = vote({"vision": [F("SW-B2", "IP", "10.0.12.5")], "zoom": [F("SW-B2", "IP", "10.0.12.6")]})
+    assert tie[0].status == "désaccord"
+    assert vote({"vision": [F("SW-B2", "IP", "10.0.12.5")]})[0].status == "à confirmer"
+    units = vote({"vision": [F("Salon", "HSP", "2,85 m")], "zoom": [F("Salon", "hauteur sous plafond", "2850 mm")]})
+    assert units[0].status == "confirmée"
+    exact = vote({"dxf": [F("P01", "IP", "10.0.12.5")], "vision": [F("P01", "IP", "10.0.12.8")],
+                  "zoom": [F("P01", "IP", "10.0.12.8")]})
+    assert exact[0].value == "10.0.12.5" and exact[0].status == "désaccord"  # le DXF prime, l'écart est signalé
+    assert vote({"dxf": [F("P01", "IP", "10.0.12.5")]})[0].status == "exacte"
+
+
+def test_parse_json_facts_robust():
+    raw = '<think>hmm</think>Voici : [{"entite": "SW-B2", "attribut": "IP", "valeur": "10.0.12.5"}, {"entite": ""}] fin'
+    facts = parse_json_facts(raw, "texte")
+    assert [(f.entity, f.value, f.reader) for f in facts] == [("SW-B2", "10.0.12.5", "texte")]
+    assert parse_json_facts("pas de json", "x") == [] and parse_json_facts("[oops", "x") == []
+
+
+def test_dxf_attribute_facts(tmp_path):
+    from pbkb.cad import extract_dxf
+    from test_phase2 import make_dxf
+    text = extract_dxf(make_dxf(tmp_path / "p.dxf"))[0].text
+    facts = facts_from_dxf_text(text)
+    assert ("P01", "IP", "10.0.12.5", "dxf") in [(f.entity, f.attribute, f.value, f.reader) for f in facts]
+    assert all(f.entity != "P03" for f in facts)  # P03 n'a pas d'IP
+
+
+def test_tiles_zoom():
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 100), "white").save(buf, "PNG")
+    t = tiles(buf.getvalue())
+    sizes = [Image.open(io.BytesIO(x)).size for x in t]
+    assert len(t) == 4 and all(w > 100 and h > 50 for w, h in sizes)  # zones agrandies ×2 avec chevauchement
+
+
+# --------------------------------------------------------------------------- calcul
+
+def test_calc_block():
+    out = run_block("longueur = 12,40   # [1]\nlargeur = 8.20  # [2]\nsurface = longueur * largeur\n"
+                    "par_personne = round(surface / 3, 2)")
+    assert "- longueur = 12,4 [1]" in out and "- largeur = 8,2 [2]" in out
+    assert "surface = longueur * largeur = **101,68**" in out and "**33,89**" in out
+    with pytest.raises(CalcError):
+        run_block("x = __import__('os').system('ls')")
+    with pytest.raises(CalcError):
+        run_block("x = y + 1")
+    with pytest.raises(CalcError):
+        run_block("x = 1 / 0")
+    text = apply_calc_blocks("Surface :\n```calc\na = 2  # [1]\nb = a * 1000\n```\nfin")
+    assert "**2 000**" in text and "```" not in text and text.endswith("fin")
+    assert "Calcul impossible" in apply_calc_blocks("```calc\nz = w\n```")
+
+
+# ------------------------------------------------------------- Claude : filtrage
+
+def test_redact_and_filter():
+    t, n = redact("Mot de passe : Azerty123! ; code alarme 4242 ; clé wifi: maison2026 ; IP 10.0.12.5 ; "
+                  "clé sk-ant-api03-abcdefghijklmnopqrstuvwxyz ; MDP=toto")
+    assert n == 5 and "Azerty123" not in t and "4242" not in t and "maison2026" not in t and "toto" not in t
+    assert "sk-ant" not in t and "10.0.12.5" in t and "Mot de passe : [MASQUÉ]" in t
+    hits = [Hit(1, "mdp: secret1", "/KB/Plans/a.pdf", "a.pdf", 1, "", "native", groups=["kb-tous"]),
+            Hit(1, "code", "/KB/Sécurité/b.pdf", "b.pdf", 1, "", "native", groups=["kb-securite"]),
+            Hit(1, "zone", "/KB/Autre/c.pdf", "c.pdf", 1, "", "native", groups=["kb-securite", "admin"])]
+    f = filter_hits(hits, ["/KB/Sécurité"], ["kb-securite"])
+    assert [h.name for h in f.hits] == ["a.pdf"] and f.excluded == 2 and f.redactions == 1
+    assert "secret1" not in f.hits[0].text
+    assert should_escalate("Compare les deux plans de la cuisine") and should_escalate("!claude hauteur")
+    assert not should_escalate("Quelle est l'adresse IP du switch B2 ?")
+
+
+def test_claude_client_params_and_refusal(tmp_path):
+    calls = []
+
+    def create(**kw):
+        calls.append(kw)
+        return SimpleNamespace(stop_reason=kw.pop("_stop", "end_turn"),
+                               content=[SimpleNamespace(type="thinking", text=""), SimpleNamespace(type="text", text="ok [1]")])
+
+    fake = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create)))
+    c = ClaudeClient(client=fake, audit_file=str(tmp_path / "audit.jsonl"))
+    assert c.ask("sys", "question") == "ok [1]"
+    kw = calls[0]
+    assert kw["model"] == "claude-opus-5-5" and kw["fallbacks"] == "default"
+    assert kw["betas"] == ["server-side-fallback-2026-07-01"] and kw["output_config"] == {"effort": "high"}
+    assert "thinking" not in kw and "temperature" not in kw
+
+    def refuse(**kw):
+        return SimpleNamespace(stop_reason="refusal", content=[])
+    c.client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=refuse)))
+    with pytest.raises(RuntimeError, match="refusé"):
+        c.ask("s", "q")
+
+
+# --------------------------------------------------------------------------- fiches
+
+def test_fiche_parse_pages_facts():
+    f = parse_fiche(FICHE, "défaut")
+    assert f.validated and f.nom == "Switch baie B2" and f.alias == ["SW-B2"]
+    p = fiche_pages(f)[0]
+    assert p.method == "fiche" and "Fiche VALIDÉE" in p.text and "adresse IP : 10.0.12.5" in p.text
+    facts = fiche_facts(f)
+    assert {(v.entity, v.value) for v in facts} >= {("Switch baie B2", "10.0.12.5"), ("SW-B2", "10.0.12.5")}
+    assert all(v.status == "officielle" for v in facts)
+    brouillon = parse_fiche(FICHE.replace("statut: validé", "statut: brouillon"))
+    assert fiche_facts(brouillon) == [] and fiche_pages(brouillon)[0].method == "brouillon"
+    assert parse_fiche("Juste du texte", "Nom").nom == "Nom"
+
+
+# ------------------------------------------------------- chaîne complète (nuit)
+
+class FakeReasoner:
+    """« Relève » les valeurs écrites « <ENTITE> IP <valeur> » / « <ENTITE> emplacement <valeur> »."""
+    def __call__(self, messages):
+        text = messages[-1]["content"]
+        items = [{"entite": e, "attribut": a, "valeur": v}
+                 for e, a, v in re.findall(r"(SW-\w+|Salon \w+) (IP|emplacement|HSP) ([\w.,-]+)", text)]
+        return json.dumps(items)
+
+
+def vision_says(value):
+    def describe(png, prompt):
+        assert png[:4] == b"\x89PNG"
+        return json.dumps([{"entite": "SW-C3", "attribut": "IP", "valeur": value}])
+    return describe
+
+
+def test_engine_votes_contradictions_and_answer(tmp_path, store, acl):
+    acl.rules = sorted([("/KB", ["kb-tous"]), ("/KB/Sécurité", ["kb-securite"])], key=lambda r: -len(r[0]))
+    nc = FakeNextcloud({
+        "/KB/_Cerveau/SW-B2.md": ("e", FICHE.encode()),
+        "/KB/Plans/reseau-2024.pdf": ("e", make_pdf(["Plan reseau 2024 : SW-B2 IP 10.0.12.5 et SW-C3 IP 10.0.13.1"])),
+        "/KB/Plans/reseau-2026.pdf": ("e", make_pdf(["Plan reseau 2026 : SW-B2 IP 10.0.12.9 ; Salon Croisette HSP 4,20"])),
+        "/KB/Scans/baie.pdf": ("e", make_pdf([""])),  # page scannée → OCR + vote
+    })
+    facts = FactStore(tmp_path / "facts.db")
+    engine = FactEngine(facts, FakeReasoner(), vision=vision_says("10.0.13.1"), vision2=vision_says("10.0.13.7"))
+    proc = Processors(ocr=lambda png: "Etiquette baie : SW-C3 IP 10.0.13.1", vision=vision_says("10.0.13.1"),
+                      chunk_size=600, overlap=50, min_native_chars=10, dpi=50,
+                      fiche_dirs=["/KB/_Cerveau"], facts=engine)
+    st = State(tmp_path / "s.json")
+    rep = run_ingest(nc, store, FakeEmbedder(), acl, st, ["/KB"], proc)
+    assert rep.errors == [] and rep.by_kind["fiche"] == 1 and rep.new_contradictions == 1
+
+    # Vote sur la page scannée : lecture OCR + vision + 4 zooms d'accord, second modèle en désaccord → confirmée
+    scan = [r for r in facts.db.execute("SELECT * FROM facts WHERE path = '/KB/Scans/baie.pdf'")]
+    assert len(scan) == 1 and scan[0]["status"] == "confirmée" and "vision2" not in scan[0]["readers"]
+    assert json.loads(scan[0]["alternatives"]) == ["10.0.13.7"]
+
+    # Contradiction : la fiche dit .5, le plan 2026 dit .9 → écart avec la fiche
+    c = facts.contradictions()
+    assert len(c) == 1 and c[0]["kind"] == "écart avec la fiche" and c[0]["entity"] in ("SW-B2", "Switch baie B2")
+    detail = json.loads(c[0]["detail"])
+    assert {d["valeur"] for d in detail} == {"10.0.12.5", "10.0.12.9"}
+    assert any(d["officielle"] for d in detail if d["valeur"] == "10.0.12.5")
+
+    # Réponse : fiche en premier, statut des valeurs et contradiction transmis au modèle
+    seen = []
+
+    class LLM:
+        def chat(self, messages, **kw):
+            seen.append(messages)
+            return ("L'adresse officielle est 10.0.12.5 [1] (valeur officielle). ⚠️ Écart : 10.0.12.9 [2].\n"
+                    "```calc\nhsp = 4.20  # [3]\nhsp_cm = hsp * 100\n```")
+
+    a = answer("adresse IP du SW-B2", ["kb-tous"], store, FakeEmbedder(), LLM(), facts=facts)
+    prompt = seen[-1][1]["content"]
+    assert prompt.index("SW-B2.md, fiche (FICHE VALIDÉE)") < prompt.index("reseau-2026.pdf")
+    assert "Statut des valeurs" in prompt and "Écart avec la fiche connue" in prompt
+    assert "**420**" in a.text and "SW-B2.md, fiche (fiche validée)" in a.text
+
+    # Le résumé du matin liste la contradiction une seule fois
+    s1 = build_summary(facts, rep.summary(), rep.resolved_contradictions)
+    assert "1 nouvelle(s) contradiction(s)" in s1 and "10.0.12.9" in s1 and "fiche validée" in s1
+    path = write_summary(s1, tmp_path / "resumes")
+    assert path.exists() and (tmp_path / "resumes" / "a_publier.md").exists()
+    facts.mark_reported()
+    s2 = build_summary(facts, "rien", 0)
+    assert "Aucune nouvelle contradiction" in s2 and "1 contradiction(s) déjà signalée(s)" in s2
+    assert "Switch baie B2" not in build_summary(facts, "x", 0, allowed_groups={"autre"})
+
+    # L'équipe corrige le plan 2026 → contradiction résolue la nuit suivante
+    nc.files["/KB/Plans/reseau-2026.pdf"] = ("e2", make_pdf(["Plan reseau 2026 : SW-B2 IP 10.0.12.5"]))
+    rep = run_ingest(nc, store, FakeEmbedder(), acl, st, ["/KB"], proc)
+    assert (rep.indexed, rep.resolved_contradictions) == (1, 1) and facts.contradictions() == []
+
+    # Brouillon de fiche pour un équipement sans fiche
+    draft = draft_fiche("SW-C3", facts)
+    meta = parse_fiche(draft)
+    assert meta.statut == "brouillon" and meta.valeurs == {"IP": "10.0.13.1"}
+
+
+def test_claude_escalation_flow(tmp_path, store, acl):
+    nc = FakeNextcloud({
+        "/KB/Plans/cuisine.pdf": ("e", make_pdf(["Cuisine : hotte 12 kW, mot de passe GTB : Hotte2026"])),
+        "/KB/Sécurité/alarme.pdf": ("e", make_pdf(["Cuisine : code alarme 9876, zone hotte"])),
+    })
+    run_ingest(nc, store, FakeEmbedder(), acl, State(tmp_path / "s.json"), ["/KB"],
+               Processors(chunk_size=600, min_native_chars=10))
+    sent, notes = [], []
+
+    class FakeClaude(ClaudeClient):
+        def __init__(self):
+            super().__init__(client=object(), audit_file=str(tmp_path / "audit.jsonl"))
+
+        def ask(self, system, user):
+            sent.append(user)
+            return "Analyse : la hotte fait 12 kW [1]."
+
+    class LLM:
+        def __init__(self, reply):
+            self.reply, self.calls = reply, 0
+
+        def chat(self, messages, **kw):
+            self.calls += 1
+            return self.reply
+
+    opts = ClaudeOptions(FakeClaude(), ["/KB/Sécurité"], ["kb-securite"])
+    groups = sorted(["kb-tous", "kb-securite", "__admin__"])
+    # 1) mot déclencheur → Claude directement, sur extraits filtrés
+    llm = LLM("local")
+    a = answer("Analyse la ventilation de la cuisine", groups, store, FakeEmbedder(), llm, facts=None,
+               claude=opts, uid="jdupont", notify=notes.append)
+    assert a.engine == "claude" and llm.calls == 0 and "Claude" in notes[0]
+    assert "Hotte2026" not in sent[0] and "[MASQUÉ]" in sent[0] and "9876" not in sent[0] and "alarme.pdf" not in sent[0]
+    assert "1 extrait(s) sensible(s) non transmis" in a.text and "cuisine.pdf" in a.text
+    audit = json.loads((tmp_path / "audit.jsonl").read_text().splitlines()[0])
+    assert audit["utilisateur"] == "jdupont" and audit["extraits_exclus"] == 1 and audit["masquages"] == 1
+    assert "Hotte2026" not in (tmp_path / "audit.jsonl").read_text()
+
+    # 2) le modèle local demande l'escalade
+    a = answer("Puissance de la hotte ?", groups, store, FakeEmbedder(), LLM("[[COMPLEXE]]"), claude=opts)
+    assert a.engine == "claude"
+    # 3) Claude indisponible → réponse locale
+    opts.client.ask = lambda s, u: (_ for _ in ()).throw(RuntimeError("panne"))
+    a = answer("Compare les hottes", groups, store, FakeEmbedder(), LLM("12 kW [1]"), claude=opts)
+    assert a.engine == "local" and "Claude est indisponible" in a.text
+    # 4) seulement des documents sensibles → jamais envoyés
+    a = answer("Analyse l'alarme", ["kb-securite"], store, FakeEmbedder(), LLM("zone [1]"), claude=opts)
+    assert a.engine == "local" and "sensibles" in a.text
+    # 5) sans Claude configuré, le jeton d'escalade n'apparaît jamais
+    a = answer("Puissance ?", groups, store, FakeEmbedder(), LLM("[[COMPLEXE]]"))
+    assert "[[COMPLEXE]]" not in a.text

@@ -44,7 +44,7 @@ def test_render_reply_thread_and_escape():
 def test_brain():
     asked = []
 
-    def ask(q, g):
+    def ask(q, g, uid=None, notify=None):
         asked.append((q, g))
         return "réponse"
 

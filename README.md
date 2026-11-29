@@ -1,4 +1,4 @@
-# Base de connaissances IA Palm Beach — phase 1 (MVP)
+# Base de connaissances IA Palm Beach — phases 1 à 3
 
 RAG local sur les documents techniques du Palm Beach stockés dans Nextcloud, interrogé depuis le **chat PBCAN** (Element / Matrix).
 Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AIC Informatique, nov. 2026).
@@ -15,7 +15,53 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
 - Réponses **sourcées** : citations `[n]` avec document, page et lien Nextcloud. Le bot dit « je ne trouve pas » plutôt que d'inventer, et une **contradiction** entre documents est signalée par ⚠️.
 - **Serveur MCP** (`/mcp/`) pour **Hermes Agent** et les autres agents, avec un jeton par client et des droits par jeton.
 
-**Phases suivantes** (non incluses) : AutoCAD DWG→DXF, vidéos et audios (Whisper/Voxtral), vote majoritaire, fiches Markdown « cerveau » validées (Obsidian), résumé des contradictions du matin, envoi à Claude des extraits filtrés pour les questions complexes, outil de calcul.
+**Contenu de la phase 2**
+- **Plans AutoCAD (DWG, DXF)** : le DWG est converti en DXF (LibreDWG, inclus dans l'image, ou ODA File Converter). Le DXF fournit sans modèle les valeurs exactes :
+  - textes par calque ;
+  - **cotes avec leur valeur mesurée** (et la valeur réelle quand le texte de cote est forcé) ;
+  - **symboles (blocs) comptés avec leurs attributs** (repère, référence, adresse IP…) ;
+  - calques et unités ;
+  - une unité citable par présentation (« espace objet », « présentation A1 »).
+
+  Si un modèle de vision est configuré, chaque présentation est aussi rendue en image (A3) et décrite.
+- **Vidéos et audios** (mp4, mov, mkv, avi, webm, mp3, wav, m4a, ogg, flac…) :
+  - transcription horodatée par Whisper ou Voxtral (endpoint `/v1/audio/transcriptions` de vLLM), en tronçons de 10 min ;
+  - une image toutes les 30 s analysée par le modèle de vision, les images quasi identiques étant écartées ;
+  - citations par horodatage (« visite TGBT.mp4, 02:15–03:10 », « image à 04:30 »).
+- **Ordre de nuit** : PDF, puis plans, puis vidéos, comme le chargement initial prévu par le concept. Une vidéo interrompue à 6 h est reprise la nuit suivante. Les fichiers sont téléchargés en flux, sans tout charger en mémoire.
+- **Retraitement automatique** : un fichier indexé sans OCR, sans vision ou sans transcription est retraité dès que ce traitement est configuré.
+- **Prudence des réponses** : les cotes DXF sont présentées comme exactes, et les lectures visuelles et transcriptions comme « à vérifier ».
+
+**Contenu de la phase 3 (fiabilité)**
+- **Fiches Markdown validées** (couche « cerveau ») :
+  - une fiche par équipement ou par local, dans `/Base de connaissances/_Cerveau`, modifiable dans Obsidian ;
+  - une fiche `statut: validé` est la version officielle : elle sort en premier dans les recherches et prime dans les réponses ;
+  - `pbkb fiche-brouillon "SW-B2" --deposer` prépare un brouillon à partir des valeurs relevées, avec les points à trancher.
+- **Relevé des valeurs** (adresse IP, emplacement, référence, cote, puissance…) :
+  - par le gros modèle de nuit pour les textes ;
+  - par lecture directe des attributs de blocs pour les DXF, valeurs exactes ;
+  - les valeurs équivalentes sont reconnues comme identiques (« 2,85 m » = « 2850 mm », « 010.000.012.005 » = « 10.0.12.5 », « @IP » = « adresse IP »).
+- **Vote majoritaire** sur les pages lues à partir d'une image (scans, plans rendus) :
+  - chaque valeur est relue par la lecture OCR, le modèle de vision sur l'image entière, 4 zooms agrandis, un second modèle de vision s'il est configuré, et le DXF quand il existe ;
+  - accord → « confirmée », DXF → « exacte », égalité → « désaccord », signalé ;
+  - seuls les documents nouveaux ou modifiés passent au vote.
+- **Contradictions** :
+  - toute valeur différente d'un document à l'autre pour un même équipement est relevée, et un écart avec une fiche validée est signalé comme tel ;
+  - une contradiction se referme d'elle-même quand les documents sont corrigés ;
+  - `pbkb contradictions` les liste, et Hermes Agent y accède par l'outil MCP `list_contradictions`.
+- **Résumé du matin** :
+  - publié par le bot dans le salon Matrix configuré, et déposé dans Nextcloud si demandé ;
+  - il donne les nouvelles contradictions avec leurs sources, celles qui sont résolues et les valeurs en désaccord ;
+  - il est écrit avant la fin du créneau de nuit.
+- **Réponses** : elles indiquent le statut des valeurs (« valeur confirmée », « à confirmer », contradiction connue).
+- **Outil de calcul** : le modèle ne calcule jamais lui-même. Il écrit un bloc de calcul que l'outil exécute de façon sûre (aucun code arbitraire), et la réponse affiche les valeurs relevées avec leurs sources, puis le calcul et le résultat.
+- **Questions complexes → Claude**, quand la question demande une analyse, une comparaison ou une synthèse, ou quand le modèle local le demande :
+  - l'utilisateur est prévenu (20 à 30 secondes) ;
+  - seuls des extraits **filtrés** sont envoyés : les dossiers ou groupes sensibles (Sécurité) sont exclus, et les mots de passe, codes d'accès, clés et jetons sont masqués ;
+  - chaque envoi est journalisé dans `data/claude_audit.jsonl` (qui, quand, quels documents, combien de masquages), sans le texte ;
+  - si Claude est indisponible, la réponse est produite en local.
+
+**Limites connues** : une valeur en désaccord n'est pas relue automatiquement les nuits suivantes. Il faut la trancher dans une fiche, ou modifier le document pour qu'il soit retraité. Le rapprochement des équipements se fait par leur nom normalisé, d'où l'intérêt des alias dans les fiches (`alias: [SW-B2]`).
 
 ## Architecture
 
@@ -42,7 +88,10 @@ Le bot de ce service applique donc les droits de la personne réelle. Hermes Age
 - Des endpoints compatibles OpenAI joignables depuis la VM :
   - un **LLM** sur la RTX PRO 4500 (vLLM) ;
   - un modèle d'**embeddings**, par exemple `Qwen/Qwen3-Embedding-4B` (`vllm serve … --task embed`) ;
-  - optionnel : un modèle de **vision** sur les 5090 pour l'OCR des scans.
+  - optionnel : un modèle de **vision** sur les 5090 pour l'OCR des scans, la lecture des plans et les images des vidéos ;
+  - optionnel : un modèle de **transcription** (Whisper large-v3 ou Voxtral) servi par vLLM sur les 5090 ;
+  - optionnel : le **gros modèle de réflexion** de nuit (ex. DeepSeek via llama.cpp sur l'EPYC) pour le relevé des valeurs ;
+  - optionnel : une **clé API Anthropic** (`ANTHROPIC_API_KEY`) pour les questions complexes, avec `PBKB_CLAUDE_ENABLED=true`.
 - Un **compte de service Nextcloud** (`svc-hermes`) qui a accès en lecture seule aux dossiers de la base, avec un mot de passe d'application. Il faut aussi un compte admin ou sous-admin pour lire les groupes des utilisateurs.
 
 ### 2. Compte Matrix du bot

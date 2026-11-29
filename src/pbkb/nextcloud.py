@@ -115,6 +115,19 @@ class NextcloudClient:
         r.raise_for_status()
         return r.content
 
+    def download_to(self, path: str, dest) -> None:
+        """Téléchargement en flux vers un fichier local (vidéos volumineuses)."""
+        with self.http.stream("GET", self._dav_url(path), timeout=httpx.Timeout(60, read=600)) as r:
+            r.raise_for_status()
+            with open(dest, "wb") as fh:
+                for block in r.iter_bytes(1 << 20):
+                    fh.write(block)
+
+    def upload(self, path: str, data: bytes) -> None:
+        """Dépose un fichier (le compte de service doit avoir le droit d'écriture sur ce dossier)."""
+        r = self.http.put(self._dav_url(path), content=data)
+        r.raise_for_status()
+
     def link(self, file_id: str) -> str:
         return f"{self.base}/f/{file_id}"
 

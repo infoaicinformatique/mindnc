@@ -7,7 +7,7 @@ from pbkb.acl import ALL, Acl
 from pbkb.answer import answer
 from pbkb.config import Settings
 from pbkb.extract import chunk_pages, extract_pdf, Page
-from pbkb.ingest import State, run_ingest
+from pbkb.ingest import Processors, State, run_ingest
 from pbkb.nextcloud import NextcloudClient
 
 from conftest import FakeEmbedder, FakeLLM, FakeNextcloud, make_pdf
@@ -52,7 +52,7 @@ def test_chunking_keeps_pages_and_overlap():
 
 def _ingest(nc, store, acl, tmp_path, ocr=None):
     return run_ingest(nc, store, FakeEmbedder(), acl, State(tmp_path / "state.json"), ["/KB"],
-                      ocr, 400, 50, 20, 72)
+                      Processors(ocr=ocr, chunk_size=400, overlap=50, min_native_chars=20, dpi=72))
 
 
 def test_ingest_incremental_acl_and_delete(store, acl, tmp_path):
@@ -82,8 +82,8 @@ def test_ingest_incremental_acl_and_delete(store, acl, tmp_path):
 
 def test_ingest_deadline_stops(store, acl, tmp_path):
     nc = FakeNextcloud({"/KB/a.pdf": ("e", make_pdf(["texte assez long pour être natif"]))})
-    r = run_ingest(nc, store, FakeEmbedder(), acl, State(tmp_path / "s.json"), ["/KB"], None,
-                   400, 50, 20, 72, deadline=0)
+    r = run_ingest(nc, store, FakeEmbedder(), acl, State(tmp_path / "s.json"), ["/KB"],
+                   Processors(chunk_size=400, overlap=50, min_native_chars=20, dpi=72), deadline=0)
     assert r.stopped_by_deadline and r.indexed == 0
 
 
@@ -97,7 +97,7 @@ def test_answer_respects_rights_and_cites(store, acl, tmp_path):
     a = answer("hauteur sous plafond salon Croisette", ["kb-tous"], store, FakeEmbedder(), llm)
     prompt = llm.calls[0][1]["content"]
     assert "croisette.pdf" in prompt and "4242" not in prompt  # le plan de sécurité n'est jamais envoyé
-    assert "<think>" not in a.text and "[1] croisette.pdf, p. 1" in a.text
+    assert "<think>" not in a.text and "[1] croisette.pdf, p. 1 — " in a.text
 
     a = answer("alarme", [], store, FakeEmbedder(), FakeLLM())
     assert "aucun document" in a.text

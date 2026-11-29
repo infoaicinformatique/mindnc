@@ -58,7 +58,7 @@ def test_live_dm_encrypted_and_group_mention(tmp_path):
         bot_id = f"@hermes:{SERVER}"
         brain = Brain(bot_id, ["Hermès", "Hermes"], UserResolver(SERVER),
                       lambda uid: {"jdupont": ["kb-tous"], "intrus": []}[uid],
-                      lambda q, g: f"**Réponse** à « {q} » avec {g} [1]")
+                      lambda q, g, uid, notify: f"**Réponse** à « {q} » avec {g} [1]")
         bot = MatrixBot(HS, bot_id, "pw-hermes", str(tmp_path / "bot"), brain, allowed_inviter_server=SERVER)
         task = asyncio.create_task(bot.run())
         await asyncio.sleep(3)
@@ -122,7 +122,7 @@ def test_live_token_login_and_restart_keeps_e2ee(tmp_path):
         "password": "pw-hermes", "initial_device_display_name": "jeton admin"}).json()["access_token"]
 
     def make_bot():
-        brain = Brain(bot_id, ["Hermès"], UserResolver(SERVER), lambda uid: ["kb-tous"], lambda q, g: f"R:{q}")
+        brain = Brain(bot_id, ["Hermès"], UserResolver(SERVER), lambda uid: ["kb-tous"], lambda q, g, uid, notify: f"R:{q}")
         return MatrixBot(HS, bot_id, "", str(tmp_path / "bot"), brain, allowed_inviter_server=SERVER,
                          access_token=token)
 
@@ -153,3 +153,51 @@ def test_live_token_login_and_restart_keeps_e2ee(tmp_path):
         await user.close()
 
     asyncio.run(scenario())
+
+
+def test_live_notify_and_morning_summary(tmp_path):
+    """Message d'attente (escalade) envoyé depuis le fil de calcul, puis publication du résumé du matin."""
+    from pbkb.matrixbot import Brain, MatrixBot, UserResolver
+
+    bot_id = f"@hermes:{SERVER}"
+
+    def ask(q, g, uid, notify):
+        notify("Question complexe : je consulte Claude…")
+        return "Réponse finale [1]"
+
+    async def scenario():
+        user = await _user("jdupont", tmp_path / "u")
+        r = await user.room_create(name="Base de connaissances", invite=[bot_id])
+        room = r.room_id
+        brain = Brain(bot_id, ["Hermès"], UserResolver(SERVER), lambda uid: ["kb-tous"], ask)
+        bot = MatrixBot(HS, bot_id, "pw-hermes", str(tmp_path / "bot"), brain, allowed_inviter_server=SERVER,
+                        summary_room=room, summary_dir=str(tmp_path / "resumes"))
+        task = asyncio.create_task(bot.run())
+        await asyncio.sleep(3)
+        for _ in range(40):
+            await user.sync(timeout=1000)
+            if room in user.rooms and bot_id in user.rooms[room].users:
+                break
+        got = []
+        from nio import RoomMessageText
+
+        async def cb(rm, ev):
+            if rm.room_id == room and ev.sender == bot_id:
+                got.append(ev.body)
+        user.add_event_callback(cb, RoomMessageText)
+        await user.room_send(room, "m.room.message", {"msgtype": "m.text", "body": "Hermès : compare les plans"})
+        (tmp_path / "resumes").mkdir()
+        (tmp_path / "resumes" / "a_publier.md").write_text("# Résumé du matin\n\nAucune nouvelle contradiction.\n")
+        deadline = time.time() + 90
+        while time.time() < deadline and len(got) < 3:
+            await user.sync(timeout=1000)
+        task.cancel()
+        await bot.close()
+        await user.close()
+        return got
+
+    got = asyncio.run(scenario())
+    assert any("je consulte Claude" in b for b in got), got
+    assert any(b.startswith("Réponse finale") for b in got), got
+    assert any("Résumé du matin" in b for b in got), got
+    assert not (tmp_path / "resumes" / "a_publier.md").exists()

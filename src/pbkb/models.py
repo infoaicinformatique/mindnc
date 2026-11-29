@@ -38,6 +38,33 @@ class OpenAICompat:
             out.extend(d["embedding"] for d in data)
         return out
 
+    def transcribe(self, audio: bytes, filename: str, language: str = "fr") -> dict:
+        """Transcription (Whisper / Voxtral servis par vLLM). Renvoie {"text", "segments"?}."""
+        r = self.http.post(
+            f"{self.base}/audio/transcriptions",
+            headers=self.headers,
+            data={"model": self.model, "language": language, "response_format": "verbose_json",
+                  "temperature": "0"},
+            files={"file": (filename, audio, "audio/wav")},
+        )
+        if r.status_code == 400 and "verbose_json" in r.text:  # endpoint sans horodatage
+            r = self.http.post(f"{self.base}/audio/transcriptions", headers=self.headers,
+                               data={"model": self.model, "language": language, "response_format": "json"},
+                               files={"file": (filename, audio, "audio/wav")})
+        r.raise_for_status()
+        return r.json()
+
+    def describe_image(self, png: bytes, prompt: str) -> str:
+        b64 = base64.b64encode(png).decode()
+        return self.chat(
+            [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}},
+                {"type": "text", "text": prompt},
+            ]}],
+            temperature=0.0,
+            max_tokens=2000,
+        )
+
     def ocr_image(self, png: bytes) -> str:
         b64 = base64.b64encode(png).decode()
         return self.chat(

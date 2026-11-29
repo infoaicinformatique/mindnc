@@ -5,7 +5,7 @@ un extrait qu'il n'a pas le droit de lire."""
 from __future__ import annotations
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from qdrant_client import QdrantClient
 from qdrant_client import models as qm
@@ -22,6 +22,14 @@ class Hit:
     page: int
     link: str
     method: str
+    loc: str = ""
+    file_id: str = ""
+    kind: str = ""
+    groups: list[str] = field(default_factory=list)
+
+    @property
+    def label(self) -> str:
+        return self.loc or f"p. {self.page}"
 
 
 class Store:
@@ -35,7 +43,7 @@ class Store:
         self.c.create_collection(
             self.col, vectors_config=qm.VectorParams(size=dim, distance=qm.Distance.COSINE)
         )
-        for f in ("file_id", "groups"):
+        for f in ("file_id", "groups", "kind"):
             self.c.create_payload_index(self.col, f, qm.PayloadSchemaType.KEYWORD)
 
     def exists(self) -> bool:
@@ -53,31 +61,37 @@ class Store:
             self.c.set_payload(self.col, payload={"groups": groups}, points=self._file_filter(file_id))
 
     def upsert(self, file_id: str, base_payload: dict, chunks: list[tuple[int, int, str]],
-               vectors: list[list[float]], methods: dict[int, str]) -> None:
+               vectors: list[list[float]], meta: dict[int, tuple[str, str]]) -> None:
+        """`meta` : numéro d'unité → (méthode d'extraction, libellé de citation)."""
         points = [
             qm.PointStruct(
                 id=str(uuid.uuid5(NS, f"{file_id}:{page}:{idx}")),
                 vector=vec,
                 payload={**base_payload, "page": page, "chunk": idx, "text": text,
-                         "method": methods.get(page, "native")},
+                         "method": meta.get(page, ("native", ""))[0], "loc": meta.get(page, ("", ""))[1]},
             )
             for (page, idx, text), vec in zip(chunks, vectors, strict=True)
         ]
         for i in range(0, len(points), 256):
             self.c.upsert(self.col, points=points[i:i + 256])
 
-    def search(self, vector: list[float], groups: list[str], k: int = 8) -> list[Hit]:
+    def search(self, vector: list[float], groups: list[str], k: int = 8, kind: str | None = None) -> list[Hit]:
         if not groups or not self.exists():
             return []
+        must = [qm.FieldCondition(key="groups", match=qm.MatchAny(any=groups))]
+        if kind:
+            must.append(qm.FieldCondition(key="kind", match=qm.MatchValue(value=kind)))
         res = self.c.query_points(
             self.col,
             query=vector,
             limit=k,
             with_payload=True,
-            query_filter=qm.Filter(must=[qm.FieldCondition(key="groups", match=qm.MatchAny(any=groups))]),
+            query_filter=qm.Filter(must=must),
         ).points
         return [
             Hit(score=p.score, text=p.payload["text"], path=p.payload["path"], name=p.payload["name"],
-                page=p.payload["page"], link=p.payload.get("link", ""), method=p.payload.get("method", ""))
+                page=p.payload["page"], link=p.payload.get("link", ""), method=p.payload.get("method", ""),
+                loc=p.payload.get("loc", ""), file_id=p.payload.get("file_id", ""),
+                kind=p.payload.get("kind", ""), groups=list(p.payload.get("groups", [])))
             for p in res
         ]

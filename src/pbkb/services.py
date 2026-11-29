@@ -8,7 +8,9 @@ from functools import cached_property
 from qdrant_client import QdrantClient
 
 from .acl import Acl
-from .answer import Answer, answer
+from .answer import Answer, ClaudeOptions, answer
+from .facts import FactStore
+from .reliability import FactEngine
 from .config import Settings, get_settings
 from .models import OpenAICompat
 from .nextcloud import NextcloudClient
@@ -43,14 +45,56 @@ class Services:
             return None
         return OpenAICompat(self.s.vlm_base_url, self.s.vlm_api_key, self.s.vlm_model, timeout=300)
 
+    @cached_property
+    def asr(self) -> OpenAICompat | None:
+        if not self.s.asr_model:
+            return None
+        return OpenAICompat(self.s.asr_base_url, self.s.asr_api_key, self.s.asr_model, timeout=900)
+
+    @cached_property
+    def facts(self) -> FactStore | None:
+        return FactStore(self.s.facts_db) if self.s.facts_enabled else None
+
+    @cached_property
+    def reasoner(self) -> OpenAICompat:
+        if not self.s.reason_model:
+            return self.llm
+        return OpenAICompat(self.s.reason_base_url or self.s.llm_base_url, self.s.reason_api_key,
+                            self.s.reason_model, timeout=900)
+
+    @cached_property
+    def vlm2(self) -> OpenAICompat | None:
+        if not self.s.vlm2_model:
+            return None
+        return OpenAICompat(self.s.vlm2_base_url or self.s.vlm_base_url, self.s.vlm2_api_key, self.s.vlm2_model,
+                            timeout=300)
+
+    def fact_engine(self) -> FactEngine | None:
+        if self.facts is None:
+            return None
+        return FactEngine(
+            self.facts, lambda msgs: self.reasoner.chat(msgs, temperature=0.0, max_tokens=3000),
+            self.vlm.describe_image if self.vlm else None, self.vlm2.describe_image if self.vlm2 else None,
+            self.s.vote_zoom, self.s.vote_max_image_pages)
+
+    @cached_property
+    def claude(self) -> ClaudeOptions | None:
+        if not self.s.claude_enabled:
+            return None
+        from .claude import ClaudeClient
+
+        return ClaudeOptions(ClaudeClient(self.s.claude_model, self.s.claude_effort),
+                             self.s._list(self.s.claude_excluded_paths), self.s._list(self.s.claude_excluded_groups))
+
     def acl(self) -> Acl:  # relu à chaque appel : une modification de acl.yaml s'applique sans redémarrage
         return Acl.load(self.s.acl_file)
 
     def groups_for_user(self, uid: str) -> list[str]:
         return self.acl().effective(self.nc.user_groups(uid))
 
-    def ask(self, question: str, groups: list[str]) -> Answer:
-        return answer(question, groups, self.store, self.embedder, self.llm, self.s.top_k)
+    def ask(self, question: str, groups: list[str], uid: str | None = None, notify=None) -> Answer:
+        return answer(question, groups, self.store, self.embedder, self.llm, self.s.top_k,
+                      facts=self.facts, claude=self.claude, uid=uid, notify=notify)
 
 
 _services: Services | None = None

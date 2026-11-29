@@ -50,6 +50,52 @@ class Settings(BaseSettings):
     vlm_api_key: str = "local"
     vlm_model: str = ""
 
+    # Transcription audio/vidéo (Whisper ou Voxtral via vLLM ; vide = transcription désactivée)
+    asr_base_url: str = "http://rtx5090:8002/v1"
+    asr_api_key: str = "local"
+    asr_model: str = ""
+    asr_language: str = "fr"
+    audio_segment_seconds: int = 600
+
+    # --- Phase 2 : AutoCAD et vidéos -----------------------------------
+    # Commande de conversion DWG → DXF ({input}, {output}, {outdir}, {indir}, {name} remplacés).
+    dwg_converter_cmd: str = "dwg2dxf --as r2018 -y -o {output} {input}"
+    cad_render_dpi: int = 150
+    video_frame_every: int = 30  # une image analysée toutes les N secondes au plus
+    video_max_frames: int = 40
+    max_file_mb: int = 8000  # au-delà, le fichier est ignoré (signalé dans le rapport)
+
+    # --- Phase 3 : fiabilité ---------------------------------------------
+    # Fiches Markdown validées (couche « cerveau », éditables dans Obsidian), séparées par des virgules
+    fiche_dirs: str = "/Base de connaissances/_Cerveau"
+    facts_enabled: bool = True  # relevé des valeurs, vote majoritaire, contradictions (nuit)
+    facts_db: str = "data/facts.db"
+    # Gros modèle de réflexion pour le relevé des valeurs (nuit) ; vide = modèle de réponse
+    reason_base_url: str = ""
+    reason_api_key: str = "local"
+    reason_model: str = ""
+    # Second modèle de vision pour le vote (vide = vote avec un seul modèle + zooms)
+    vlm2_base_url: str = ""
+    vlm2_api_key: str = "local"
+    vlm2_model: str = ""
+    vote_zoom: bool = True
+    vote_max_image_pages: int = 30
+    # Questions complexes → Claude (Anthropic), sur extraits filtrés ; clé dans ANTHROPIC_API_KEY
+    claude_enabled: bool = False
+    claude_model: str = "claude-opus-5-5"
+    claude_effort: str = "high"
+    claude_excluded_paths: str = "/Base de connaissances/Sécurité"
+    claude_excluded_groups: str = "kb-securite"
+    # Résumé du matin
+    summary_dir: str = "data/resumes"
+    summary_room: str = ""  # salon Matrix (ex. !abc:pbcannes.org ou #base-connaissances:pbcannes.org)
+    summary_groups: str = ""  # ne montrer que les documents de ces groupes (vide = tout)
+    summary_nextcloud_dir: str = ""  # dépôt du résumé dans Nextcloud (ex. /Base de connaissances/_Cerveau/_Résumés)
+
+    @staticmethod
+    def _list(v: str) -> list[str]:
+        return [x.strip() for x in v.split(",") if x.strip()]
+
     # --- Index ----------------------------------------------------------
     qdrant_url: str = "http://qdrant:6333"
     qdrant_collection: str = "palmbeach_kb"

@@ -1,58 +1,164 @@
-"""Réponse aux questions : recherche filtrée par droits, puis réponse du modèle local
-strictement fondée sur les extraits, avec citations et signalement des contradictions."""
+"""Réponse aux questions : recherche filtrée par droits (fiches validées en premier), réponse
+strictement fondée sur les extraits, statut des valeurs (confirmée, contradiction connue),
+calculs exécutés par l'outil, et escalade vers Claude sur extraits filtrés si la question
+est complexe."""
 
 from __future__ import annotations
 
+import json
+import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Callable
 
+from .calc import apply_calc_blocks
+from .claude import ESCALATE_TOKEN, ClaudeClient, filter_hits, should_escalate
+from .facts import FactStore
 from .models import OpenAICompat
 from .store import Hit, Store
+
+log = logging.getLogger("pbkb.answer")
 
 SYSTEM = """Tu es Hermès, l'assistant technique du Palm Beach (Cannes).
 Règles impératives :
 1. Réponds UNIQUEMENT à partir des extraits fournis. N'invente rien, ne complète pas avec tes connaissances.
 2. Après chaque information, cite sa source entre crochets, ex. [2]. Une phrase sans source est interdite.
 3. Si les extraits ne permettent pas de répondre, dis-le clairement : « Je ne trouve pas cette information dans les documents auxquels vous avez accès. »
-4. Si deux extraits se contredisent (adresse IP, emplacement, référence, cote…), ne choisis pas : écris « ⚠️ Contradiction » et donne chaque version avec sa source.
-5. Ne fais aucun calcul de tête. Donne les valeurs relevées avec leurs sources ; si un calcul est demandé, indique qu'il doit être vérifié.
-6. Réponds en français, de façon brève et précise."""
+4. Une fiche VALIDÉE est la version officielle : elle prime sur les autres documents. Si un document la contredit, donne la valeur de la fiche et signale l'écart.
+5. Si deux extraits se contredisent (adresse IP, emplacement, référence, cote…), ne choisis pas : écris « ⚠️ Contradiction » et donne chaque version avec sa source. Reprends aussi les contradictions connues listées dans « Statut des valeurs ».
+6. Quand « Statut des valeurs » indique qu'une valeur est confirmée, exacte ou officielle, précise-le (ex. « valeur confirmée »). Si elle est « à confirmer » ou en désaccord entre lectures, dis-le.
+7. Ne fais JAMAIS de calcul toi-même, n'écris jamais de résultat de calcul. Écris à la place un bloc :
+```calc
+nom_valeur = 12.40   # [1]
+autre_valeur = 8.20  # [2]
+resultat = nom_valeur * autre_valeur
+```
+(une valeur relevée par ligne avec sa source en commentaire, puis les calculs ; points décimaux ; noms sans espaces). L'outil l'exécutera et affichera le résultat.
+8. Les cotes issues d'un plan AutoCAD sont exactes ; les descriptions visuelles et les transcriptions peuvent contenir des erreurs : signale-le si ta réponse en dépend.
+9. Réponds en français, de façon brève et précise."""
+
+LOCAL_ESCALATION = (f"\n10. Si la question demande une analyse, une comparaison ou un raisonnement que tu ne peux pas "
+                    f"mener de façon fiable à partir de ces extraits, réponds uniquement : {ESCALATE_TOKEN}")
 
 
 @dataclass
 class Answer:
     text: str
     sources: list[Hit]
+    engine: str = "local"  # "local" | "claude"
+    notes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ClaudeOptions:
+    client: ClaudeClient
+    excluded_paths: list[str] = field(default_factory=list)
+    excluded_groups: list[str] = field(default_factory=list)
+
+
+NOTE = {"ocr": " (OCR)", "vision": " (lu par le modèle de vision)", "transcript": " (transcription)",
+        "fiche": " (FICHE VALIDÉE)", "brouillon": " (fiche brouillon, non validée)"}
+CHECK = {"ocr": " (OCR — à vérifier)", "vision": " (lecture visuelle — à vérifier)",
+         "transcript": " (transcription — à vérifier)", "fiche": " (fiche validée)",
+         "brouillon": " (fiche brouillon)"}
 
 
 def format_context(hits: list[Hit]) -> str:
     return "\n\n".join(
-        f"[{i}] {h.name}, page {h.page}{' (OCR)' if h.method == 'ocr' else ''}\n{h.text}"
+        f"[{i}] {h.name}, {h.label}{NOTE.get(h.method, '')}\n{h.text}"
         for i, h in enumerate(hits, start=1)
     )
 
 
-def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompat,
-           llm: OpenAICompat, k: int = 8) -> Answer:
-    if not groups:
-        return Answer("Vous n'avez accès à aucun document de la base de connaissances. "
-                      "Contactez AIC Informatique pour obtenir les droits.", [])
+def retrieve(question: str, groups: list[str], store: Store, embedder: OpenAICompat, k: int) -> list[Hit]:
     vec = embedder.embed([question])[0]
-    hits = store.search(vec, groups, k)
-    if not hits:
-        return Answer("Je ne trouve pas cette information dans les documents auxquels vous avez accès.", [])
-    text = llm.chat([
-        {"role": "system", "content": SYSTEM},
-        {"role": "user", "content": f"Extraits :\n\n{format_context(hits)}\n\nQuestion : {question}"},
-    ])
+    fiches = [h for h in store.search(vec, groups, 3, kind="fiche") if h.score >= 0.3]
+    seen = {(h.file_id, h.page, h.text) for h in fiches}
+    rest = [h for h in store.search(vec, groups, k) if (h.file_id, h.page, h.text) not in seen]
+    return (fiches + rest)[: k + len(fiches)]
+
+
+def status_block(hits: list[Hit], facts: FactStore | None, max_lines: int = 25) -> str:
+    """Statut des valeurs des documents retrouvés : confirmées, en désaccord, contradictions connues."""
+    if facts is None or not hits:
+        return ""
+    numbers = {}
+    for i, h in enumerate(hits, start=1):
+        numbers.setdefault((h.file_id, h.label), i)
+    rows = [r for r in facts.for_files({h.file_id for h in hits}) if (r["file_id"], r["loc"]) in numbers]
+    lines = []
+    for r in rows[:max_lines]:
+        n = numbers[(r["file_id"], r["loc"])]
+        extra = ""
+        if r["status"] == "désaccord":
+            extra = " ; autres lectures : " + ", ".join(json.loads(r["alternatives"] or "[]"))
+        lines.append(f"- {r['entity']} — {r['attribute']} = {r['value']} [{n}] : {r['status']}"
+                     f" (lectures : {r['readers']}){extra}")
+    keys = {(r["ekey"], r["akey"]) for r in rows}
+    for c in facts.contradictions_for(keys):
+        detail = json.loads(c["detail"])
+        versions = " / ".join(f"{d['valeur']}{' (fiche)' if d['officielle'] else ''} ({'; '.join(d['sources'])})"
+                              for d in detail)
+        lines.append(f"- ⚠️ {c['kind'].capitalize()} connue : {c['entity']} — {c['attribute']} : {versions}")
+    return "Statut des valeurs :\n" + "\n".join(lines) if lines else ""
+
+
+def _finish(text: str, hits: list[Hit], engine: str, notes: list[str]) -> Answer:
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    text = apply_calc_blocks(text)
     cited = sorted({int(n) for n in re.findall(r"\[(\d+)\]", text) if 1 <= int(n) <= len(hits)})
-    used = [hits[n - 1] for n in cited]
-    lines = [text, "", "**Sources**"]
+    lines = [text, ""]
+    lines += [f"_{n}_" for n in notes]
+    lines.append("**Sources**")
     if cited:
         for n in cited:
             h = hits[n - 1]
-            lines.append(f"[{n}] {h.name}, p. {h.page}{' (OCR — à vérifier)' if h.method == 'ocr' else ''} — {h.link}")
+            lines.append(f"[{n}] {h.name}, {h.label}{CHECK.get(h.method, '')} — {h.link}")
     else:
-        lines.append("_Aucune source citée par le modèle : réponse à considérer comme non vérifiée._")
-    return Answer("\n".join(lines), used)
+        lines.append("_Aucune source citée : réponse à considérer comme non vérifiée._")
+    return Answer("\n".join(lines), [hits[n - 1] for n in cited], engine, notes)
+
+
+def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompat, llm: OpenAICompat,
+           k: int = 8, facts: FactStore | None = None, claude: ClaudeOptions | None = None,
+           uid: str | None = None, notify: Callable[[str], None] | None = None) -> Answer:
+    if not groups:
+        return Answer("Vous n'avez accès à aucun document de la base de connaissances. "
+                      "Contactez AIC Informatique pour obtenir les droits.", [])
+    hits = retrieve(question, groups, store, embedder, k)
+    if not hits:
+        return Answer("Je ne trouve pas cette information dans les documents auxquels vous avez accès.", [])
+
+    def prompt_for(hs: list[Hit]) -> str:
+        status = status_block(hs, facts)
+        return (f"Extraits :\n\n{format_context(hs)}\n\n" + (f"{status}\n\n" if status else "")
+                + f"Question : {question}")
+
+    wants_claude = claude is not None and should_escalate(question)
+    if not wants_claude:
+        system = SYSTEM + (LOCAL_ESCALATION if claude is not None else "")
+        text = llm.chat([{"role": "system", "content": system}, {"role": "user", "content": prompt_for(hits)}])
+        if claude is None or ESCALATE_TOKEN not in text:
+            return _finish(text.replace(ESCALATE_TOKEN, "").strip() or
+                           "Je ne peux pas répondre de façon fiable à partir de ces documents.", hits, "local", [])
+
+    # --- Escalade vers Claude, sur extraits filtrés -------------------------------------------
+    f = filter_hits(hits, claude.excluded_paths, claude.excluded_groups)
+    if not f.hits:
+        text = llm.chat([{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt_for(hits)}])
+        return _finish(text, hits, "local", ["Question complexe, mais les documents concernés sont sensibles : "
+                                             "réponse produite en local uniquement."])
+    if notify:
+        notify(f"Question complexe : je consulte Claude sur {len(f.hits)} extrait(s) filtré(s) "
+               f"(mots de passe et documents sensibles retirés). Réponse dans 20 à 30 secondes environ…")
+    claude.client.log(uid, len(question), f)
+    try:
+        text = claude.client.ask(SYSTEM, prompt_for(f.hits))
+    except Exception as e:
+        log.warning("Claude indisponible (%s) : réponse locale", e)
+        text = llm.chat([{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt_for(hits)}])
+        return _finish(text, hits, "local", ["Claude est indisponible : réponse produite en local."])
+    notes = ["Réponse rédigée par Claude (Anthropic) à partir d'extraits filtrés."]
+    if f.excluded:
+        notes.append(f"{f.excluded} extrait(s) sensible(s) non transmis.")
+    return _finish(text, f.hits, "claude", notes)
