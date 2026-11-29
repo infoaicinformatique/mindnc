@@ -1,0 +1,135 @@
+"""Ligne de commande : pbkb serve | ingest | night | ask | mcp-token | check."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import logging
+import sys
+import time
+from zoneinfo import ZoneInfo
+
+from .config import get_settings
+from .ingest import State, run_ingest
+from .services import get_services
+
+
+def _hm(s: str) -> dt.time:
+    h, m = s.split(":")
+    return dt.time(int(h), int(m))
+
+
+def night_window(now: dt.datetime, start: str, end: str) -> tuple[dt.datetime, dt.datetime]:
+    """Prochain créneau [début, fin] (ou le créneau en cours si on est dedans)."""
+    s, e = _hm(start), _hm(end)
+    for day in (now.date() - dt.timedelta(days=1), now.date(), now.date() + dt.timedelta(days=1)):
+        a = dt.datetime.combine(day, s, now.tzinfo)
+        b = dt.datetime.combine(day if e > s else day + dt.timedelta(days=1), e, now.tzinfo)
+        if now < b:
+            return a, b
+    raise AssertionError("unreachable")
+
+
+def cmd_ingest(deadline: float | None = None) -> int:
+    svc = get_services()
+    s = svc.s
+    rep = run_ingest(
+        svc.nc, svc.store, svc.embedder, svc.acl(), State("data/state.json"), s.roots,
+        svc.vlm.ocr_image if svc.vlm else None, s.chunk_size, s.chunk_overlap,
+        s.min_native_chars, s.ocr_dpi, deadline,
+    )
+    logging.info("Indexation terminée : %s", rep.summary())
+    for e in rep.errors:
+        logging.error("  %s", e)
+    return 1 if rep.errors else 0
+
+
+def cmd_night() -> None:
+    s = get_settings()
+    tz = ZoneInfo(s.timezone)
+    while True:
+        now = dt.datetime.now(tz)
+        a, b = night_window(now, s.night_start, s.night_end)
+        if now < a:
+            logging.info("Prochain créneau de nuit : %s → %s", a, b)
+            time.sleep(min((a - now).total_seconds(), 3600))
+            continue
+        logging.info("Créneau de nuit ouvert jusqu'à %s", b.time())
+        try:
+            cmd_ingest(deadline=b.timestamp())
+        except Exception:
+            logging.exception("Indexation de nuit en échec")
+        time.sleep(max(60, (b - dt.datetime.now(tz)).total_seconds()))
+
+
+def cmd_mcp_token(name: str, groups: list[str]) -> None:
+    from .mcp_server import new_token
+
+    tok, digest = new_token()
+    print(f"Jeton à donner au client (affiché une seule fois) :\n  {tok}\n")
+    print(f"À ajouter dans {get_settings().mcp_tokens_file} :\n")
+    print(f"  - name: {name}\n    sha256: \"{digest}\"\n    groups: [{', '.join(groups)}]")
+
+
+def cmd_check() -> int:
+    """Vérifie les connexions (Nextcloud, Qdrant, modèles) avant la mise en service."""
+    svc = get_services()
+    ok = True
+
+    def step(label, fn):
+        nonlocal ok
+        try:
+            print(f"✔ {label} : {fn()}")
+        except Exception as e:
+            ok = False
+            print(f"✘ {label} : {e}")
+
+    step("Droits (acl.yaml)", lambda: f"{len(svc.acl().rules)} règles")
+    step("Nextcloud WebDAV", lambda: ", ".join(f"{r} → {len(svc.nc.walk(r))} fichiers" for r in svc.s.roots))
+    step("Nextcloud groupes", lambda: f"{svc.s.nextcloud_user} ∈ {svc.nc.user_groups(svc.s.nextcloud_user)}")
+    step("Qdrant", lambda: f"collection présente : {svc.store.exists()}")
+    step("Embeddings", lambda: f"dimension {len(svc.embedder.embed(['test'])[0])}")
+    step("LLM", lambda: svc.llm.chat([{'role': 'user', 'content': 'Réponds juste OK.'}], max_tokens=10))
+    step("OCR (vision)", lambda: svc.vlm.model if svc.vlm else "désactivé (PBKB_VLM_MODEL vide)")
+    return 0 if ok else 1
+
+
+def main(argv: list[str] | None = None) -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    p = argparse.ArgumentParser(prog="pbkb", description="Base de connaissances IA Palm Beach")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sv = sub.add_parser("serve", help="bot Talk + serveur MCP")
+    sv.add_argument("--host", default="0.0.0.0")
+    sv.add_argument("--port", type=int, default=8080)
+    sub.add_parser("ingest", help="indexation immédiate (sans limite horaire)")
+    sub.add_parser("night", help="indexation automatique dans le créneau de nuit")
+    a = sub.add_parser("ask", help="poser une question en ligne de commande")
+    a.add_argument("question")
+    a.add_argument("--user", required=True, help="identifiant Nextcloud dont on applique les droits")
+    t = sub.add_parser("mcp-token", help="créer un jeton MCP (ex. pour Hermes Agent)")
+    t.add_argument("--name", required=True)
+    t.add_argument("--groups", required=True, help="groupes séparés par des virgules")
+    sub.add_parser("check", help="vérifier la configuration")
+    args = p.parse_args(argv)
+
+    if args.cmd == "serve":
+        import uvicorn
+
+        from .app import create_app
+
+        uvicorn.run(create_app(), host=args.host, port=args.port, proxy_headers=True)
+    elif args.cmd == "ingest":
+        sys.exit(cmd_ingest())
+    elif args.cmd == "night":
+        cmd_night()
+    elif args.cmd == "ask":
+        svc = get_services()
+        print(svc.ask(args.question, svc.groups_for_user(args.user)).text)
+    elif args.cmd == "mcp-token":
+        cmd_mcp_token(args.name, [g.strip() for g in args.groups.split(",") if g.strip()])
+    elif args.cmd == "check":
+        sys.exit(cmd_check())
+
+
+if __name__ == "__main__":
+    main()

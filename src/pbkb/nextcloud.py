@@ -1,0 +1,140 @@
+"""Accès Nextcloud : parcours WebDAV, téléchargement, groupes d'un utilisateur (API OCS)."""
+
+from __future__ import annotations
+
+import time
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from urllib.parse import quote, unquote
+
+import httpx
+
+from .config import Settings
+
+DAV = "{DAV:}"
+OC = "{http://owncloud.org/ns}"
+
+PROPFIND_BODY = """<?xml version="1.0"?>
+<d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns">
+  <d:prop>
+    <d:resourcetype/><d:getetag/><d:getcontenttype/><d:getcontentlength/>
+    <d:getlastmodified/><oc:fileid/>
+  </d:prop>
+</d:propfind>"""
+
+
+@dataclass(frozen=True)
+class RemoteFile:
+    path: str  # chemin relatif à la racine du compte de service, ex. "/Base/Plans/salle.pdf"
+    file_id: str
+    etag: str
+    content_type: str
+    size: int
+
+    @property
+    def name(self) -> str:
+        return self.path.rsplit("/", 1)[-1]
+
+
+class NextcloudClient:
+    def __init__(self, settings: Settings, client: httpx.Client | None = None):
+        self.s = settings
+        self.base = settings.nextcloud_url.rstrip("/")
+        self.dav_root = f"/remote.php/dav/files/{quote(settings.nextcloud_user)}"
+        self.http = client or httpx.Client(
+            auth=(settings.nextcloud_user, settings.nextcloud_app_password),
+            verify=settings.verify_tls,
+            timeout=60,
+        )
+        admin_user = settings.nextcloud_admin_user or settings.nextcloud_user
+        admin_pw = settings.nextcloud_admin_app_password or settings.nextcloud_app_password
+        self._admin_auth = (admin_user, admin_pw)
+        self._group_cache: dict[str, tuple[float, list[str]]] = {}
+
+    # ------------------------------------------------------------------ WebDAV
+    def _dav_url(self, path: str) -> str:
+        return self.base + self.dav_root + quote(path)
+
+    def _propfind(self, path: str) -> list[tuple[str, bool, RemoteFile | None]]:
+        r = self.http.request(
+            "PROPFIND",
+            self._dav_url(path),
+            content=PROPFIND_BODY,
+            headers={"Depth": "1", "Content-Type": "application/xml"},
+        )
+        r.raise_for_status()
+        out = []
+        root = ET.fromstring(r.content)
+        for resp in root.findall(f"{DAV}response"):
+            href = unquote(resp.findtext(f"{DAV}href", ""))
+            rel = href.split(self.dav_root, 1)[-1] if self.dav_root in href else href
+            prop = resp.find(f"{DAV}propstat/{DAV}prop")
+            if prop is None:
+                continue
+            is_dir = prop.find(f"{DAV}resourcetype/{DAV}collection") is not None
+            rel = rel.rstrip("/") or "/"
+            if is_dir:
+                out.append((rel, True, None))
+                continue
+            out.append(
+                (
+                    rel,
+                    False,
+                    RemoteFile(
+                        path=rel,
+                        file_id=prop.findtext(f"{OC}fileid", "") or rel,
+                        etag=(prop.findtext(f"{DAV}getetag", "") or "").strip('"'),
+                        content_type=prop.findtext(f"{DAV}getcontenttype", "") or "",
+                        size=int(prop.findtext(f"{DAV}getcontentlength", "0") or 0),
+                    ),
+                )
+            )
+        return out
+
+    def walk(self, root: str) -> list[RemoteFile]:
+        """Parcours récursif (Depth: 1 à chaque niveau ; Depth: infinity est souvent désactivé)."""
+        root = "/" + root.strip("/")
+        files: list[RemoteFile] = []
+        todo = [root]
+        seen: set[str] = set()
+        while todo:
+            cur = todo.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            for rel, is_dir, f in self._propfind(cur):
+                if is_dir:
+                    if rel != cur:
+                        todo.append(rel)
+                elif f is not None:
+                    files.append(f)
+        return files
+
+    def download(self, path: str) -> bytes:
+        r = self.http.get(self._dav_url(path))
+        r.raise_for_status()
+        return r.content
+
+    def link(self, file_id: str) -> str:
+        return f"{self.base}/f/{file_id}"
+
+    # --------------------------------------------------------------------- OCS
+    def user_groups(self, uid: str, ttl: float = 300) -> list[str]:
+        """Groupes Nextcloud (donc LDAP) d'un utilisateur. Mis en cache quelques minutes."""
+        now = time.monotonic()
+        hit = self._group_cache.get(uid)
+        if hit and now - hit[0] < ttl:
+            return hit[1]
+        r = self.http.get(
+            f"{self.base}/ocs/v1.php/cloud/users/{quote(uid)}/groups",
+            params={"format": "json"},
+            headers={"OCS-APIRequest": "true", "Accept": "application/json"},
+            auth=self._admin_auth,
+        )
+        r.raise_for_status()
+        data = r.json()["ocs"]
+        if data["meta"].get("statuscode") not in (100, 200):
+            raise RuntimeError(f"OCS: {data['meta']}")
+        groups = list(data["data"].get("groups", []))
+        self._group_cache[uid] = (now, groups)
+        return groups

@@ -1,0 +1,69 @@
+"""Configuration chargée depuis les variables d'environnement (préfixe PBKB_) ou le fichier .env."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="PBKB_", env_file=".env", extra="ignore")
+
+    # --- Nextcloud -------------------------------------------------------
+    nextcloud_url: str = "https://cloud.example.com"
+    # Compte de service en lecture seule sur les dossiers indexés (mot de passe d'application).
+    nextcloud_user: str = "svc-hermes"
+    nextcloud_app_password: str = ""
+    # Dossiers à indexer, relatifs à la racine du compte de service, séparés par des virgules.
+    nextcloud_roots: str = "/Base de connaissances"
+    # Compte admin (ou sous-admin) pour lire les groupes LDAP d'un utilisateur via l'API OCS.
+    # Laisser vide pour réutiliser le compte de service (il doit alors pouvoir lister les groupes).
+    nextcloud_admin_user: str = ""
+    nextcloud_admin_app_password: str = ""
+    verify_tls: bool = True
+
+    # --- Bot Nextcloud Talk ---------------------------------------------
+    talk_bot_secret: str = ""  # 64+ caractères, identique à `occ talk:bot:install`
+    talk_bot_name: str = "Hermès"
+
+    # --- Modèles (endpoints compatibles OpenAI : vLLM, llama.cpp, …) ----
+    llm_base_url: str = "http://rtx4500:8000/v1"
+    llm_api_key: str = "local"
+    llm_model: str = "Qwen/Qwen3-30B-A3B-Instruct-2507"
+    embed_base_url: str = "http://rtx4500:8001/v1"
+    embed_api_key: str = "local"
+    embed_model: str = "Qwen/Qwen3-Embedding-4B"
+    # Modèle de vision pour l'OCR des pages scannées (vide = OCR désactivé, pages ignorées).
+    vlm_base_url: str = "http://rtx5090:8000/v1"
+    vlm_api_key: str = "local"
+    vlm_model: str = ""
+
+    # --- Index ----------------------------------------------------------
+    qdrant_url: str = "http://qdrant:6333"
+    qdrant_collection: str = "palmbeach_kb"
+    chunk_size: int = 1200
+    chunk_overlap: int = 200
+    top_k: int = 8
+    # En dessous de ce nombre de caractères, une page PDF est considérée comme scannée.
+    min_native_chars: int = 40
+    ocr_dpi: int = 300
+
+    # --- Droits ---------------------------------------------------------
+    acl_file: str = "config/acl.yaml"
+    mcp_tokens_file: str = "config/mcp_tokens.yaml"
+    public_base_url: str = "https://kb.example.com"  # URL publique du service (pour MCP)
+
+    # --- Créneau de nuit ------------------------------------------------
+    night_start: str = "00:30"
+    night_end: str = "06:00"
+    timezone: str = "Europe/Paris"
+
+    @property
+    def roots(self) -> list[str]:
+        return [r.strip() for r in self.nextcloud_roots.split(",") if r.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

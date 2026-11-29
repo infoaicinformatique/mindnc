@@ -1,0 +1,35 @@
+# Base de connaissances IA Palm Beach — à déployer sur le serveur EPYC (VM d'Hermès).
+# Les modèles (vLLM) tournent à part : 4500 pour la réponse et les embeddings, 5090 pour l'OCR.
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.15.4
+    restart: unless-stopped
+    volumes:
+      - ./data/qdrant:/qdrant/storage
+    # pas de port publié : seul le service pbkb y accède
+
+  api:                      # bot Talk + serveur MCP
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PBKB_QDRANT_URL: http://qdrant:6333
+    volumes:
+      - ./config:/app/config:ro
+      - ./data/app:/app/data
+    ports:
+      - "127.0.0.1:8080:8080"   # derrière le reverse proxy (HTTPS)
+    depends_on: [qdrant]
+    command: ["pbkb", "serve", "--port", "8080"]
+
+  worker:                   # indexation automatique 00h30–06h00
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PBKB_QDRANT_URL: http://qdrant:6333
+    volumes:
+      - ./config:/app/config:ro
+      - ./data/app:/app/data
+    depends_on: [qdrant]
+    command: ["pbkb", "night"]

@@ -1,0 +1,6 @@
+# Clients MCP autorisés (copier en config/mcp_tokens.yaml).
+# Générer une entrée :  docker compose run --rm api pbkb mcp-token --name hermes --groups kb-technique
+clients:
+  - name: hermes
+    sha256: "remplacer-par-l-empreinte"
+    groups: [kb-technique]

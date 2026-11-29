@@ -1,0 +1,10 @@
+# Extrait à ajouter dans ~/.hermes/config.yaml (VM d'Hermès)
+# Hermes Agent accède à la base de connaissances via MCP, avec les droits du jeton
+# (cf. config/mcp_tokens.yaml côté pbkb). Outils exposés à l'agent :
+#   mcp_palmbeach_kb_search_documents, mcp_palmbeach_kb_ask
+mcp_servers:
+  palmbeach_kb:
+    url: "https://kb.palmbeach.example/mcp/"
+    headers:
+      Authorization: "Bearer ${PBKB_MCP_TOKEN}"   # jeton dans ~/.hermes/.env
+    timeout: 120

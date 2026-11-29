@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+config/acl.yaml
+config/mcp_tokens.yaml
+data/
+.pytest_cache/
+*.egg-info/

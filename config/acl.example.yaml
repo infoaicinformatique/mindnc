@@ -1,0 +1,17 @@
+# Droits de lecture de la base de connaissances (copier en config/acl.yaml).
+# Les groupes sont les groupes Nextcloud, donc les groupes LDAP synchronisés.
+# La règle dont le chemin est le plus long l'emporte ; elle REMPLACE celle du dossier parent.
+# Sans règle correspondante : refusé à tous (sauf admin_groups). Modifiable à chaud ;
+# l'index est mis à jour à la prochaine indexation de nuit (ou `pbkb ingest`).
+
+admin_groups: [admin, aic-informatique]   # voient tout
+
+default: []
+
+rules:
+  - path: "/Base de connaissances"
+    groups: [kb-tous]
+  - path: "/Base de connaissances/Technique"
+    groups: [kb-technique]
+  - path: "/Base de connaissances/Sécurité"     # plans de sécurité : pas pour le personnel de salle
+    groups: [kb-securite]
