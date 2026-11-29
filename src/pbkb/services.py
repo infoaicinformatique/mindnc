@@ -13,7 +13,6 @@ from .config import Settings, get_settings
 from .models import OpenAICompat
 from .nextcloud import NextcloudClient
 from .store import Store
-from .talkbot import TalkClient
 
 
 @dataclass
@@ -43,10 +42,6 @@ class Services:
         if not self.s.vlm_model:
             return None
         return OpenAICompat(self.s.vlm_base_url, self.s.vlm_api_key, self.s.vlm_model, timeout=300)
-
-    @cached_property
-    def talk(self) -> TalkClient:
-        return TalkClient(self.s.nextcloud_url, self.s.talk_bot_secret, self.s.verify_tls)
 
     def acl(self) -> Acl:  # relu à chaque appel : une modification de acl.yaml s'applique sans redémarrage
         return Acl.load(self.s.acl_file)

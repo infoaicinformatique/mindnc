@@ -4,7 +4,7 @@
 #   mcp_palmbeach_kb_search_documents, mcp_palmbeach_kb_ask
 mcp_servers:
   palmbeach_kb:
-    url: "https://kb.palmbeach.example/mcp/"
+    url: "https://kb.pbcannes.org/mcp/"
     headers:
       Authorization: "Bearer ${PBKB_MCP_TOKEN}"   # jeton dans ~/.hermes/.env
     timeout: 120

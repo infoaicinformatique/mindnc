@@ -7,3 +7,4 @@ config/mcp_tokens.yaml
 data/
 .pytest_cache/
 *.egg-info/
+config/matrix_users.yaml

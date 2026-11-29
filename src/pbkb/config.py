@@ -23,9 +23,20 @@ class Settings(BaseSettings):
     nextcloud_admin_app_password: str = ""
     verify_tls: bool = True
 
-    # --- Bot Nextcloud Talk ---------------------------------------------
-    talk_bot_secret: str = ""  # 64+ caractères, identique à `occ talk:bot:install`
-    talk_bot_name: str = "Hermès"
+    # --- Bot Matrix (chat PBCAN) ----------------------------------------
+    matrix_homeserver: str = "https://matrix.pbcannes.org"
+    matrix_user_id: str = "@hermes:pbcannes.org"
+    matrix_password: str = ""  # utilisé à la première connexion seulement (jeton conservé ensuite)
+    # Variante si la connexion par mot de passe est désactivée sur Synapse (OIDC seul) :
+    # jeton obtenu via l'API admin Synapse (POST /_synapse/admin/v1/users/<id>/login).
+    matrix_access_token: str = ""
+    matrix_store_path: str = "data/matrix"  # clés de chiffrement du bot : à sauvegarder
+    matrix_bot_names: str = "Hermès,Hermes"  # noms auxquels le bot réagit dans un salon
+    matrix_user_map_file: str = "config/matrix_users.yaml"  # exceptions @mxid → uid Nextcloud
+
+    @property
+    def matrix_server_name(self) -> str:
+        return self.matrix_user_id.split(":", 1)[1]
 
     # --- Modèles (endpoints compatibles OpenAI : vLLM, llama.cpp, …) ----
     llm_base_url: str = "http://rtx4500:8000/v1"

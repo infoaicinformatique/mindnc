@@ -1,0 +1,58 @@
+from pbkb.matrixbot import ERROR, HELP, REFUSED, Brain, Incoming, UserResolver, addressed_text, render
+
+BOT = "@hermes:pbcannes.org"
+
+
+def msg(body, sender="@jdupont:pbcannes.org", direct=False, mentions=(), thread=None):
+    return Incoming("!r:pbcannes.org", "$ev", sender, body, direct, list(mentions), thread)
+
+
+def test_resolver(tmp_path):
+    f = tmp_path / "map.yaml"
+    f.write_text('"@j.dupont:pbcannes.org": JDupont\n"@ext:autre.org": prestataire1\n')
+    r = UserResolver("pbcannes.org", str(f))
+    assert r.uid("@jdupont:pbcannes.org") == "jdupont"
+    assert r.uid("@j.dupont:pbcannes.org") == "JDupont"
+    assert r.uid("@jdupont:evil.org") is None  # fédéré : refusé
+    assert r.uid("@ext:autre.org") == "prestataire1"  # sauf exception explicite
+    assert UserResolver("pbcannes.org").uid("@a:pbcannes.org") == "a"
+
+
+def test_addressed_text():
+    names = ["Hermès", "Hermes"]
+    assert addressed_text(msg("Hauteur salle ?", direct=True), BOT, names) == "Hauteur salle ?"
+    assert addressed_text(msg("Hauteur salle ?"), BOT, names) is None  # salon sans mention
+    assert addressed_text(msg("Hermès: hauteur salle ?"), BOT, names) == "hauteur salle ?"
+    assert addressed_text(msg("@hermes hauteur ?"), BOT, names) == "hauteur ?"
+    assert addressed_text(msg("hermes, hauteur ?"), BOT, names) == "hauteur ?"
+    assert addressed_text(msg("Hermès hauteur ?", mentions=[BOT]), BOT, names) == "hauteur ?"
+    assert addressed_text(msg("Hermétique ce plan"), BOT, names) is None
+    # réponse citant un message : on retire la citation
+    assert addressed_text(msg("> <@hermes:pbcannes.org> ancienne réponse\n\net la cuisine ?", direct=True),
+                          BOT, names) == "et la cuisine ?"
+
+
+def test_render_reply_thread_and_escape():
+    c = render("**4,20 m** [1] <script>", msg("x"))
+    assert c["m.relates_to"] == {"m.in_reply_to": {"event_id": "$ev"}}
+    assert "<strong>4,20 m</strong>" in c["formatted_body"] and "<script>" not in c["formatted_body"]
+    assert c["m.mentions"] == {"user_ids": ["@jdupont:pbcannes.org"]}
+    t = render("ok", msg("x", thread="$root"))
+    assert t["m.relates_to"]["rel_type"] == "m.thread" and t["m.relates_to"]["event_id"] == "$root"
+
+
+def test_brain():
+    asked = []
+
+    def ask(q, g):
+        asked.append((q, g))
+        return "réponse"
+
+    groups = {"jdupont": ["kb-tous"]}
+    b = Brain(BOT, ["Hermès"], UserResolver("pbcannes.org"), lambda uid: groups[uid], ask)
+    assert b.reply(msg("hauteur ?", direct=True)) == "réponse" and asked[-1] == ("hauteur ?", ["kb-tous"])
+    assert b.reply(msg("discussion entre collègues")) is None
+    assert b.reply(msg("aide", direct=True)) == HELP
+    assert b.reply(msg("hauteur ?", sender="@x:evil.org", direct=True)) == REFUSED
+    assert b.reply(msg("x", sender=BOT, direct=True)) is None
+    assert b.reply(msg("hauteur ?", sender="@inconnu:pbcannes.org", direct=True)) == ERROR  # groupes KO

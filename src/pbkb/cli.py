@@ -1,4 +1,4 @@
-"""Ligne de commande : pbkb serve | ingest | night | ask | mcp-token | check."""
+"""Ligne de commande : pbkb serve | bot | ingest | night | ask | mcp-token | check."""
 
 from __future__ import annotations
 
@@ -8,6 +8,8 @@ import logging
 import sys
 import time
 from zoneinfo import ZoneInfo
+
+import httpx
 
 from .config import get_settings
 from .ingest import State, run_ingest
@@ -90,6 +92,9 @@ def cmd_check() -> int:
     step("Qdrant", lambda: f"collection présente : {svc.store.exists()}")
     step("Embeddings", lambda: f"dimension {len(svc.embedder.embed(['test'])[0])}")
     step("LLM", lambda: svc.llm.chat([{'role': 'user', 'content': 'Réponds juste OK.'}], max_tokens=10))
+    step("Matrix", lambda: f"{svc.s.matrix_user_id} via {svc.s.matrix_homeserver} — "
+                           + httpx.get(svc.s.matrix_homeserver.rstrip("/") + "/_matrix/client/versions",
+                                       timeout=10).json()["versions"][-1])
     step("OCR (vision)", lambda: svc.vlm.model if svc.vlm else "désactivé (PBKB_VLM_MODEL vide)")
     return 0 if ok else 1
 
@@ -98,9 +103,10 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     p = argparse.ArgumentParser(prog="pbkb", description="Base de connaissances IA Palm Beach")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sv = sub.add_parser("serve", help="bot Talk + serveur MCP")
+    sv = sub.add_parser("serve", help="serveur MCP (Hermes Agent)")
     sv.add_argument("--host", default="0.0.0.0")
     sv.add_argument("--port", type=int, default=8080)
+    sub.add_parser("bot", help="bot Matrix Hermès (chat PBCAN)")
     sub.add_parser("ingest", help="indexation immédiate (sans limite horaire)")
     sub.add_parser("night", help="indexation automatique dans le créneau de nuit")
     a = sub.add_parser("ask", help="poser une question en ligne de commande")
@@ -118,6 +124,10 @@ def main(argv: list[str] | None = None) -> None:
         from .app import create_app
 
         uvicorn.run(create_app(), host=args.host, port=args.port, proxy_headers=True)
+    elif args.cmd == "bot":
+        from .matrixbot import run_bot
+
+        run_bot(get_services())
     elif args.cmd == "ingest":
         sys.exit(cmd_ingest())
     elif args.cmd == "night":

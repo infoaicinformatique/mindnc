@@ -1,14 +1,17 @@
 # Base de connaissances IA Palm Beach — phase 1 (MVP)
 
-RAG local sur les documents techniques du Palm Beach stockés dans Nextcloud.
+RAG local sur les documents techniques du Palm Beach stockés dans Nextcloud, interrogé depuis le **chat PBCAN** (Element / Matrix).
 Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AIC Informatique, nov. 2026).
 
 **Contenu de la phase 1**
 - Indexation des **PDF** d'un ou plusieurs dossiers Nextcloud. Le texte natif est extrait sans modèle. Les pages scannées passent par l'OCR d'un modèle de vision (optionnel).
 - Indexation incrémentale : seuls les fichiers nouveaux ou modifiés sont retraités (par etag), et les fichiers supprimés sont retirés de l'index.
 - Créneau de nuit **00h30–06h00**. Le traitement s'arrête proprement à 6 h et reprend la nuit suivante.
-- **Bot « Hermès » dans Nextcloud Talk**. L'utilisateur est identifié par sa session Nextcloud et ses groupes LDAP sont lus via l'API OCS.
-- **Droits appliqués dans la base vectorielle** : chaque extrait porte les groupes autorisés et la recherche est filtrée par Qdrant. Un extrait interdit n'est jamais transmis au modèle.
+- **Bot « Hermès » dans le chat PBCAN** :
+  - il répond en message privé, et dans un salon quand on le mentionne ;
+  - il gère le **chiffrement de bout en bout** d'Element ;
+  - il identifie la personne par son compte Matrix, créé via la connexion Nextcloud, et lit ses groupes LDAP via l'API OCS de Nextcloud.
+- **Droits appliqués dans la base vectorielle** : chaque extrait porte les groupes autorisés et la recherche est filtrée par Qdrant. Un extrait interdit n'est jamais transmis au modèle. Les comptes d'autres serveurs Matrix (fédération) sont refusés.
 - Réponses **sourcées** : citations `[n]` avec document, page et lien Nextcloud. Le bot dit « je ne trouve pas » plutôt que d'inventer, et une **contradiction** entre documents est signalée par ⚠️.
 - **Serveur MCP** (`/mcp/`) pour **Hermes Agent** et les autres agents, avec un jeton par client et des droits par jeton.
 
@@ -17,20 +20,20 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
 ## Architecture
 
 ```
-Nextcloud (WebDAV, OCS, Talk)
-   │  PDF                  ▲ réponses signées         ▲ groupes LDAP
-   ▼                       │                          │
-worker « night » ──► Qdrant ◄── api : /talk/webhook (bot Hermès)
-   │ embeddings              ▲     /mcp/  ◄── Hermes Agent (jeton)
-   ▼                         │
-vLLM (4500 : LLM + embeddings ; 5090 : vision/OCR)
+            Nextcloud nc.pbcannes.org (WebDAV : PDF ; OCS : groupes LDAP)
+               │                                  ▲
+               ▼                                  │
+worker « night » ──► Qdrant ◄── bot « Hermès » ◄──┴── Synapse matrix.pbcannes.org ◄── Element
+   │ embeddings          ▲         (sortant uniquement, E2EE)
+   ▼                     │
+vLLM (4500 : LLM + embeddings ; 5090 : OCR)       api /mcp/ ◄── Hermes Agent (jeton)
 ```
 
-### Pourquoi le bot Talk est servi par ce service et non par le plugin Talk d'Hermes Agent
+### Pourquoi le bot est servi par ce service et non par la passerelle Matrix d'Hermes Agent
 
-Les plugins Nextcloud Talk d'Hermes Agent (`nextcloud-talk`, `nextcloud-talk-platform`) ne transmettent pas aux outils MCP l'identité de la personne qui pose la question. MCP ne propose qu'un en-tête d'identité statique ou lié au profil. Il serait donc impossible de garantir qu'un serveur de salle ne reçoive jamais un plan de sécurité.
+Les passerelles de messagerie d'Hermes Agent ne transmettent pas aux outils MCP l'identité de la personne qui écrit. MCP ne propose qu'un en-tête d'identité statique ou lié au profil. On ne pourrait donc pas garantir qu'un serveur de salle ne reçoive jamais un plan de sécurité.
 
-Ce service reçoit donc lui-même le webhook Talk et applique les droits de l'utilisateur réel. Hermes Agent garde l'accès à toute la base via MCP, dans les limites de son jeton, pour ses propres tâches : analyses, tâches de nuit, autres canaux.
+Le bot de ce service applique donc les droits de la personne réelle. Hermes Agent garde l'accès à la base via MCP, dans les limites de son jeton, pour ses propres tâches : analyses, tâches de nuit, etc.
 
 ## Installation (VM d'Hermès sur l'EPYC)
 
@@ -42,16 +45,32 @@ Ce service reçoit donc lui-même le webhook Talk et applique les droits de l'ut
   - optionnel : un modèle de **vision** sur les 5090 pour l'OCR des scans.
 - Un **compte de service Nextcloud** (`svc-hermes`) qui a accès en lecture seule aux dossiers de la base, avec un mot de passe d'application. Il faut aussi un compte admin ou sous-admin pour lire les groupes des utilisateurs.
 
-### 2. Configuration
+### 2. Compte Matrix du bot
+Sur le serveur Synapse, créez le compte du bot :
+```bash
+register_new_matrix_user -c /data/homeserver.yaml -u hermes --no-admin http://localhost:8008
+```
+Si Synapse n'accepte que la connexion par Nextcloud (OIDC) et refuse les mots de passe, il faut un jeton d'accès. Obtenez-le avec un compte administrateur Synapse :
+```bash
+curl -X POST -H "Authorization: Bearer <jeton-admin>" https://matrix.pbcannes.org/_synapse/admin/v1/users/@hermes:pbcannes.org/login -d '{}'
+```
+Mettez le jeton obtenu dans `PBKB_MATRIX_ACCESS_TOKEN` (au lieu de `PBKB_MATRIX_PASSWORD`).
+
+Le bot crée son appareil de chiffrement au premier démarrage. Ses clés sont dans `data/app/matrix/` : **sauvegardez ce dossier**, sinon le bot ne pourra plus lire les anciens échanges chiffrés.
+
+### 3. Configuration
 ```bash
 cp .env.example .env
 cp config/acl.example.yaml config/acl.yaml
 cp config/mcp_tokens.example.yaml config/mcp_tokens.yaml
+cp config/matrix_users.example.yaml config/matrix_users.yaml
 ```
 Complétez `.env`, puis adaptez `config/acl.yaml` (dossiers → groupes LDAP).
 Une règle sur un sous-dossier **remplace** celle du parent. Sans règle, l'accès est refusé à tous, sauf à `admin_groups`.
 
-### 3. Démarrage et vérification
+Par défaut, `@jdupont:pbcannes.org` correspond à l'utilisateur Nextcloud `jdupont`. Listez les exceptions dans `config/matrix_users.yaml`.
+
+### 4. Démarrage et vérification
 ```bash
 docker compose up -d --build
 ```
@@ -68,23 +87,10 @@ Pour tester une question avec les droits d'un utilisateur :
 docker compose run --rm api pbkb ask "Hauteur sous plafond du salon Croisette ?" --user jdupont
 ```
 
-### 4. Reverse proxy
-Voir `deploy/nginx-kb.conf`. `/talk/webhook` doit être joignable par le serveur Nextcloud. `/mcp/` doit être réservé au réseau interne.
-
-### 5. Bot Talk
-Sur le serveur Nextcloud, installez le bot avec le même secret que `PBKB_TALK_BOT_SECRET` (générez-le avec `openssl rand -hex 32`) :
-```bash
-sudo -u www-data php occ talk:bot:install "Hermès" "<secret>" "https://kb.palmbeach.example/talk/webhook" "Assistant technique du Palm Beach" --feature webhook --feature response
-```
-Récupérez ensuite l'identifiant du bot :
-```bash
-sudo -u www-data php occ talk:bot:list
-```
-Puis activez le bot dans un salon :
-```bash
-sudo -u www-data php occ talk:bot:setup <bot-id> <jeton-du-salon>
-```
-Les modérateurs peuvent aussi l'activer eux-mêmes dans *Paramètres de la conversation → Bots*.
+### 5. Utilisation dans le chat
+- **En privé** : ouvrez une discussion avec `@hermes:pbcannes.org` et posez votre question.
+- **Dans un salon** : invitez le bot, puis écrivez « Hermès : … » ou mentionnez-le.
+- Le bot accepte automatiquement les invitations des comptes du Palm Beach et refuse les autres.
 
 ### 6. Hermes Agent (MCP)
 Créez un jeton aux droits voulus, puis ajoutez l'entrée affichée dans `config/mcp_tokens.yaml` :
@@ -93,6 +99,7 @@ docker compose run --rm api pbkb mcp-token --name hermes --groups kb-technique
 ```
 Placez le jeton dans `~/.hermes/.env` sous le nom `PBKB_MCP_TOKEN`, puis ajoutez `deploy/hermes-config.yaml` à `~/.hermes/config.yaml`.
 Hermes dispose alors des outils `mcp_palmbeach_kb_search_documents` et `mcp_palmbeach_kb_ask`.
+Pour le reverse proxy du MCP, voir `deploy/nginx-kb.conf` (réseau interne uniquement).
 
 ## Développement
 ```bash
@@ -101,4 +108,7 @@ python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
 ```bash
 pytest
 ```
-Les tests couvrent les droits, l'aiguillage natif/OCR, le découpage, l'indexation incrémentale, la signature Talk, le bot de bout en bout et le MCP avec un vrai client.
+Tests réels contre un Synapse de test (comptes `hermes`, `jdupont`, `intrus`, mot de passe `pw-<nom>`) :
+```bash
+PBKB_TEST_HS=http://127.0.0.1:8008 PBKB_TEST_SERVER=pbcannes.test pytest tests/test_matrix_live.py
+```

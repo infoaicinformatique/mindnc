@@ -1,0 +1,5 @@
+# Exceptions de correspondance compte Matrix → identifiant Nextcloud (copier en config/matrix_users.yaml).
+# Par défaut, @jdupont:pbcannes.org est l'utilisateur Nextcloud « jdupont » (comptes créés via
+# la connexion Nextcloud/OIDC). Ne lister ici que les cas qui diffèrent.
+# "@j.dupont:pbcannes.org": JDupont
+{}

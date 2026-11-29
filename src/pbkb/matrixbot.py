@@ -1,0 +1,256 @@
+"""Bot Matrix « Hermès » pour le chat PBCAN (Element / Synapse).
+
+- Répond en message privé, et dans les salons quand on le mentionne.
+- Gère le chiffrement de bout en bout (matrix-nio + vodozemac) : les messages privés Element
+  sont chiffrés par défaut.
+- Identifie la personne par son identifiant Matrix. Les comptes du chat étant créés par la
+  connexion Nextcloud (OIDC), la partie locale (@jdupont:pbcannes.org → jdupont) est
+  l'identifiant Nextcloud ; un fichier de correspondance permet de traiter les exceptions.
+- N'accepte que les utilisateurs du serveur du Palm Beach (pas de comptes fédérés).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import json
+import logging
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Awaitable, Callable
+
+import markdown as md
+import yaml
+
+log = logging.getLogger("pbkb.matrix")
+
+HELP = ("Bonjour, je suis Hermès, l'assistant technique du Palm Beach. Posez-moi une question sur "
+        "les plans, les équipements ou la documentation ; je réponds uniquement avec les documents "
+        "auxquels vous avez accès, en citant mes sources.\n\nDans un salon, mentionnez-moi ; "
+        "en message privé, écrivez simplement votre question.")
+REFUSED = "Désolé, je ne réponds qu'aux comptes du Palm Beach."
+ERROR = "Une erreur technique m'empêche de répondre pour le moment. AIC Informatique a été prévenu."
+UNDECRYPTABLE = ("Je n'arrive pas à déchiffrer votre message. Fermez et rouvrez la conversation, "
+                 "ou renvoyez votre question ; si le problème persiste, prévenez AIC Informatique.")
+
+
+# ---------------------------------------------------------------------------- logique pure
+
+@dataclass
+class Incoming:
+    room_id: str
+    event_id: str
+    sender: str
+    body: str
+    is_direct: bool  # salon à deux (message privé)
+    mentions: list[str]  # m.mentions.user_ids
+    thread_root: str | None = None
+
+
+class UserResolver:
+    """@localpart:serveur → identifiant Nextcloud."""
+
+    def __init__(self, server_name: str, map_file: str | None = None):
+        self.server_name = server_name
+        self.map_file = Path(map_file) if map_file else None
+
+    def _overrides(self) -> dict[str, str]:
+        if self.map_file and self.map_file.exists():
+            return {str(k): str(v) for k, v in (yaml.safe_load(self.map_file.read_text("utf-8")) or {}).items()}
+        return {}
+
+    def uid(self, mxid: str) -> str | None:
+        over = self._overrides()
+        if mxid in over:
+            return over[mxid]
+        m = re.fullmatch(r"@([^:]+):(.+)", mxid)
+        if not m or m.group(2) != self.server_name:
+            return None
+        return m.group(1)
+
+
+def addressed_text(msg: Incoming, bot_id: str, bot_names: list[str]) -> str | None:
+    """Texte de la question si le message s'adresse au bot, sinon None."""
+    body = msg.body.strip()
+    # retire la citation d'une réponse (« > <@x> … » puis ligne vide)
+    if body.startswith("> "):
+        parts = body.split("\n\n", 1)
+        body = parts[1] if len(parts) == 2 else ""
+    names = [bot_id, bot_id.split(":")[0].lstrip("@")] + bot_names
+    pattern = r"^\s*@?(?:" + "|".join(re.escape(n) for n in names if n) + r")\b[\s:,]*"
+    mentioned = bot_id in msg.mentions or re.search(pattern, body, re.I) is not None
+    if not (msg.is_direct or mentioned):
+        return None
+    return re.sub(pattern, "", body, flags=re.I).strip()
+
+
+def render(text: str, reply_to: Incoming) -> dict:
+    """Contenu m.room.message en Markdown → HTML, en réponse au message reçu."""
+    content = {
+        "msgtype": "m.text",
+        "body": text,
+        "format": "org.matrix.custom.html",
+        "formatted_body": md.markdown(html.escape(text, quote=False), extensions=["nl2br", "sane_lists"]),
+    }
+    if reply_to.thread_root:
+        content["m.relates_to"] = {"rel_type": "m.thread", "event_id": reply_to.thread_root,
+                                   "is_falling_back": False,
+                                   "m.in_reply_to": {"event_id": reply_to.event_id}}
+    else:
+        content["m.relates_to"] = {"m.in_reply_to": {"event_id": reply_to.event_id}}
+    content["m.mentions"] = {"user_ids": [reply_to.sender]}
+    return content
+
+
+class Brain:
+    """Décide quoi répondre. Indépendant de la bibliothèque Matrix (testable)."""
+
+    def __init__(self, bot_id: str, bot_names: list[str], resolver: UserResolver,
+                 groups_for_user: Callable[[str], list[str]], ask: Callable[[str, list[str]], str]):
+        self.bot_id, self.bot_names, self.resolver = bot_id, bot_names, resolver
+        self.groups_for_user, self.ask = groups_for_user, ask
+
+    def reply(self, msg: Incoming) -> str | None:
+        if msg.sender == self.bot_id:
+            return None
+        question = addressed_text(msg, self.bot_id, self.bot_names)
+        if question is None:
+            return None
+        uid = self.resolver.uid(msg.sender)
+        if uid is None:
+            return REFUSED
+        if not question or question.lower() in {"aide", "help", "?", "bonjour"}:
+            return HELP
+        try:
+            groups = self.groups_for_user(uid)
+            log.info("question de %s (%s, groupes %s)", msg.sender, uid, groups)
+            return self.ask(question, groups)
+        except Exception:
+            log.exception("échec de la réponse à %s", msg.event_id)
+            return ERROR
+
+
+# ------------------------------------------------------------------------- client matrix-nio
+
+class MatrixBot:
+    def __init__(self, homeserver: str, user_id: str, password: str, store_path: str, brain: Brain,
+                 device_name: str = "Hermès (base de connaissances)", allowed_inviter_server: str | None = None,
+                 access_token: str = ""):
+        from nio import AsyncClient, AsyncClientConfig
+
+        self.store = Path(store_path)
+        self.store.mkdir(parents=True, exist_ok=True)
+        self.creds_file = self.store / "credentials.json"
+        self.password = password
+        self.access_token = access_token
+        self.device_name = device_name
+        self.brain = brain
+        self.allowed_server = allowed_inviter_server
+        self.client = AsyncClient(
+            homeserver, user_id, store_path=str(self.store),
+            config=AsyncClientConfig(store_sync_tokens=True, encryption_enabled=True,
+                                     max_limit_exceeded=0, max_timeouts=0),
+        )
+
+    async def login(self) -> None:
+        from nio import LoginResponse
+
+        if self.creds_file.exists():
+            c = json.loads(self.creds_file.read_text())
+            self.client.restore_login(c["user_id"], c["device_id"], c["access_token"])
+            log.info("session Matrix restaurée (%s, appareil %s)", c["user_id"], c["device_id"])
+            return
+        if self.access_token:
+            from nio import WhoamiResponse
+
+            self.client.access_token = self.access_token
+            who = await self.client.whoami()
+            if not isinstance(who, WhoamiResponse) or not who.device_id:
+                raise RuntimeError(f"jeton Matrix invalide : {who}")
+            creds = {"user_id": who.user_id, "device_id": who.device_id, "access_token": self.access_token}
+        else:
+            resp = await self.client.login(self.password, device_name=self.device_name)
+            if not isinstance(resp, LoginResponse):
+                raise RuntimeError(f"connexion Matrix refusée : {resp}")
+            creds = {"user_id": resp.user_id, "device_id": resp.device_id, "access_token": resp.access_token}
+        self.client.restore_login(creds["user_id"], creds["device_id"], creds["access_token"])
+        self.creds_file.write_text(json.dumps(creds))
+        self.creds_file.chmod(0o600)
+        log.info("connecté à Matrix (%s, appareil %s)", creds["user_id"], creds["device_id"])
+
+    def _incoming(self, room, event) -> Incoming:
+        rel = (event.source.get("content", {}) or {}).get("m.relates_to") or {}
+        mentions = ((event.source.get("content", {}) or {}).get("m.mentions") or {}).get("user_ids", [])
+        return Incoming(room_id=room.room_id, event_id=event.event_id, sender=event.sender,
+                        body=event.body or "", is_direct=room.member_count <= 2, mentions=list(mentions),
+                        thread_root=rel.get("event_id") if rel.get("rel_type") == "m.thread" else None)
+
+    async def _send(self, room_id: str, content: dict) -> None:
+        await self.client.room_send(room_id, "m.room.message", content, ignore_unverified_devices=True)
+
+    async def on_message(self, room, event) -> None:
+        msg = self._incoming(room, event)
+        if msg.sender == self.client.user_id or addressed_text(msg, self.brain.bot_id, self.brain.bot_names) is None:
+            return
+        await self.client.room_typing(room.room_id, True, timeout=120_000)
+        try:
+            text = await asyncio.to_thread(self.brain.reply, msg)
+        finally:
+            await self.client.room_typing(room.room_id, False)
+        if text:
+            await self._send(room.room_id, render(text, msg))
+
+    async def on_undecryptable(self, room, event) -> None:
+        log.warning("message chiffré illisible de %s dans %s", event.sender, room.room_id)
+        await self.client.request_room_key(event)
+        if room.member_count <= 2:
+            await self._send(room.room_id, render(UNDECRYPTABLE, Incoming(
+                room.room_id, event.event_id, event.sender, "", True, [])))
+
+    async def on_invite(self, room, event) -> None:
+        if event.state_key != self.client.user_id:
+            return
+        server = event.sender.split(":", 1)[-1]
+        if self.allowed_server and server != self.allowed_server:
+            log.warning("invitation refusée de %s", event.sender)
+            await self.client.room_leave(room.room_id)
+            return
+        await self.client.join(room.room_id)
+        log.info("salon rejoint : %s (invité par %s)", room.room_id, event.sender)
+
+    async def run(self) -> None:
+        from nio import InviteMemberEvent, MegolmEvent, RoomMessageText
+
+        await self.login()
+        if self.client.should_upload_keys:
+            await self.client.keys_upload()
+        # Première synchronisation sans traiter l'historique (pas de réponses aux vieux messages)
+        await self.client.sync(timeout=30_000, full_state=True)
+        for room_id in list(self.client.invited_rooms):
+            await self.client.join(room_id)
+        self.client.add_event_callback(self.on_message, RoomMessageText)
+        self.client.add_event_callback(self.on_undecryptable, MegolmEvent)
+        self.client.add_event_callback(self.on_invite, InviteMemberEvent)
+        log.info("bot Matrix prêt (%s)", self.client.user_id)
+        await self.client.sync_forever(timeout=30_000, full_state=True, loop_sleep_time=500)
+
+    async def close(self) -> None:
+        await self.client.close()
+
+
+def run_bot(services) -> None:
+    s = services.s
+    resolver = UserResolver(s.matrix_server_name, s.matrix_user_map_file)
+    brain = Brain(s.matrix_user_id, [n.strip() for n in s.matrix_bot_names.split(",") if n.strip()],
+                  resolver, services.groups_for_user, lambda q, g: services.ask(q, g).text)
+    bot = MatrixBot(s.matrix_homeserver, s.matrix_user_id, s.matrix_password, s.matrix_store_path,
+                    brain, allowed_inviter_server=s.matrix_server_name, access_token=s.matrix_access_token)
+
+    async def main():
+        try:
+            await bot.run()
+        finally:
+            await bot.close()
+
+    asyncio.run(main())
