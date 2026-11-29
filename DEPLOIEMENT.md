@@ -1,0 +1,93 @@
+# Déploiement sur la VM d'Hermès
+
+L'installation se fait en deux temps. D'abord, ce qui se prépare **hors de la VM** (Nextcloud, Synapse, modèles) ; ensuite, le script `deploy/installer.sh` **sur la VM**. Il vérifie tout avant de démarrer quoi que ce soit.
+
+## 1. À préparer hors de la VM
+
+### Nextcloud (nc.pbcannes.org)
+- [ ] Créer le dossier **`/Base de connaissances`** avec ses sous-dossiers (Plans, Technique, Sécurité…) et le dossier des fiches **`_Cerveau`**.
+- [ ] Créer le compte de service **`svc-hermes`** (local ou LDAP). Partager avec lui `/Base de connaissances` **en lecture seule**, sauf `_Cerveau/_Résumés` et `_Cerveau/_Brouillons`, à partager en écriture si le résumé et les brouillons doivent y être déposés.
+- [ ] Créer pour `svc-hermes` un **mot de passe d'application** : Paramètres → Sécurité → Appareils et sessions.
+- [ ] Prévoir un compte **admin ou sous-admin** (avec son mot de passe d'application) pour lire les groupes LDAP des utilisateurs. Sinon, donner ce droit à `svc-hermes`.
+- [ ] Choisir les **groupes LDAP** par dossier, pour `config/acl.yaml`.
+
+### Synapse (matrix.pbcannes.org)
+- [ ] Vérifier le **domaine des comptes** : `@prenom:pbcannes.org` ou `@prenom:matrix.pbcannes.org` ? Il sert pour `PBKB_MATRIX_USER_ID`.
+- [ ] Créer le compte du bot :
+  ```bash
+  register_new_matrix_user -c /data/homeserver.yaml -u hermes --no-admin http://localhost:8008
+  ```
+  Si Synapse refuse les mots de passe (connexion Nextcloud seule), générer un jeton avec l'API admin (voir README).
+- [ ] Créer le salon **#base-connaissances** pour le résumé du matin et y inviter `@hermes`.
+
+### Modèles (serveurs GPU)
+- [ ] Sur la RTX PRO 4500, servir le **modèle de réponse** et les **embeddings** avec vLLM, en API compatible OpenAI. Exemples :
+  ```bash
+  vllm serve Qwen/Qwen3-30B-A3B-Instruct-2507 --port 8000
+  ```
+  ```bash
+  vllm serve Qwen/Qwen3-Embedding-4B --task embed --port 8001
+  ```
+- [ ] Optionnel, sur les 5090 : un modèle de **vision** (OCR, plans, vidéos) et un modèle de **transcription** (Whisper ou Voxtral).
+- [ ] Optionnel, sur l'EPYC : le **modèle de nuit** (llama.cpp `--api`), pour le relevé des valeurs.
+- [ ] Vérifier que la VM d'Hermès atteint ces adresses. Le script le teste de toute façon.
+
+### Optionnel
+- [ ] Une **clé API Anthropic** pour les questions complexes (`PBKB_CLAUDE_ENABLED=true`).
+- [ ] Un nom DNS **kb.pbcannes.org**, interne, et le reverse proxy `deploy/nginx-kb.conf`, seulement pour donner à Hermes Agent l'accès MCP.
+
+## 2. Sur la VM
+
+```bash
+sudo git clone https://github.com/infoaicinformatique/mindnc /opt/mindnc && cd /opt/mindnc
+```
+```bash
+sudo bash deploy/installer.sh
+```
+Le premier passage crée `.env` (droits 600) et les fichiers de `config/` depuis les exemples, puis s'arrête. Complétez-les, puis relancez :
+```bash
+sudo bash deploy/installer.sh
+```
+Le script :
+1. vérifie les prérequis (Docker, espace disque) ;
+2. contrôle les valeurs obligatoires du `.env` ;
+3. teste depuis la VM l'accès à Nextcloud, à Synapse et à chaque modèle, en vérifiant que le modèle demandé est bien servi ;
+4. donne le dossier `data/app` à l'utilisateur des conteneurs ;
+5. construit l'image et contrôle la conversion DWG ;
+6. lance `pbkb check` ;
+7. démarre le bot, le serveur MCP et l'indexation de nuit.
+
+`sudo bash deploy/installer.sh --check` refait toutes les vérifications sans rien modifier.
+
+## 3. Après l'installation
+
+1. **Première indexation**, de préférence un week-end pour les gros volumes :
+   ```bash
+   docker compose run --rm api pbkb ingest
+   ```
+2. **Test des droits**, avec deux comptes différents, par exemple un technicien et un serveur :
+   ```bash
+   docker compose run --rm api pbkb ask "Hauteur sous plafond du salon Croisette ?" --user jdupont
+   ```
+3. **Test dans le chat** : écrire en privé à `@hermes:pbcannes.org`.
+4. **Hermes Agent**, optionnel : créer un jeton, puis compléter `~/.hermes/config.yaml` avec `deploy/hermes-config.yaml`.
+   ```bash
+   docker compose run --rm api pbkb mcp-token --name hermes --groups kb-technique
+   ```
+5. **Sauvegardes** : ajouter `/opt/mindnc/.env`, `config/` et **`data/app/`** à la sauvegarde. `data/app/` contient les clés de chiffrement du bot et le fichier `facts.db` ; l'index Qdrant peut toujours être reconstruit.
+
+## Mise à jour
+
+```bash
+cd /opt/mindnc && sudo git pull && sudo bash deploy/installer.sh
+```
+
+## En cas de problème
+
+| Symptôme | Où regarder |
+| --- | --- |
+| Le bot ne répond pas | `docker compose logs -f bot` (connexion Matrix, invitation refusée, clés) |
+| « Je n'arrive pas à déchiffrer » | Le bot a perdu ses clés : restaurer `data/app/matrix/`, ou fermer et rouvrir la conversation |
+| Réponses vides ou « aucun document » | `pbkb ask … --user` pour tester les droits ; vérifier `config/acl.yaml` et les groupes LDAP |
+| Indexation de nuit | `docker compose logs worker` ; le résumé du matin est dans `data/app/resumes/` |
+| Conversion DWG en échec | `pbkb check`, ligne « Convertisseur DWG » ; solution de repli : ODA File Converter (voir `.env.example`) |

@@ -83,6 +83,8 @@ Le bot de ce service applique donc les droits de la personne réelle. Hermes Age
 
 ## Installation (VM d'Hermès sur l'EPYC)
 
+> Guide pas à pas et script d'installation vérifié : voir **[DEPLOIEMENT.md](DEPLOIEMENT.md)** et `deploy/installer.sh`.
+
 ### 1. Prérequis
 - Docker et Docker Compose.
 - Des endpoints compatibles OpenAI joignables depuis la VM :
