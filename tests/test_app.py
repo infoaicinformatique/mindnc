@@ -24,7 +24,7 @@ def svc(tmp_path, store):
     hermes_tok, digest = new_token()
     tok_file = tmp_path / "tokens.yaml"
     tok_file.write_text(f"clients:\n  - name: hermes\n    sha256: \"{digest}\"\n    groups: [kb-tous]\n")
-    s = Settings(_env_file=None, acl_file=str(acl_file), mcp_tokens_file=str(tok_file),
+    s = Settings(_env_file=None, facts_db=str(tmp_path / "facts.db"), acl_file=str(acl_file), mcp_tokens_file=str(tok_file),
                  public_base_url="http://127.0.0.1")
     sv = Services(s)
     nc = FakeNextcloud({
@@ -76,9 +76,11 @@ def test_mcp_requires_token_and_filters(svc):
                         await session.initialize()
                         tools = {t.name for t in (await session.list_tools()).tools}
                         res = await session.call_tool("search_documents", {"query": "alarme Croisette"})
+                        contra = await session.call_tool("list_contradictions", {})
+                        assert not contra.is_error
                         return tools, res
         tools, res = asyncio.run(run())
-        assert tools == {"search_documents", "ask"}
+        assert tools == {"search_documents", "ask", "list_contradictions"}
         text = json.dumps([c.model_dump() for c in res.content], ensure_ascii=False)
         assert "croisette.pdf" in text and "4242" not in text
     finally:

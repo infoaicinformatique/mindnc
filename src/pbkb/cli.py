@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import logging
+import re
 import shutil
 import sys
 import time
@@ -33,7 +34,7 @@ def night_window(now: dt.datetime, start: str, end: str) -> tuple[dt.datetime, d
     raise AssertionError("unreachable")
 
 
-def cmd_ingest(deadline: float | None = None) -> int:
+def cmd_ingest(deadline: float | None = None, morning_summary: bool = False) -> int:
     svc = get_services()
     s = svc.s
     proc = Processors(
@@ -44,12 +45,32 @@ def cmd_ingest(deadline: float | None = None) -> int:
         min_native_chars=s.min_native_chars, dpi=s.ocr_dpi, cad_dpi=s.cad_render_dpi,
         segment_seconds=s.audio_segment_seconds, frame_every=s.video_frame_every,
         max_frames=s.video_max_frames, max_file_mb=s.max_file_mb,
+        fiche_dirs=s._list(s.fiche_dirs), facts=svc.fact_engine(),
     )
     rep = run_ingest(svc.nc, svc.store, svc.embedder, svc.acl(), State("data/state.json"), s.roots, proc, deadline)
     logging.info("Indexation terminée : %s", rep.summary())
     for e in rep.errors:
         logging.error("  %s", e)
+    if morning_summary and svc.facts is not None:
+        publish_summary(svc, rep.summary(), rep.resolved_contradictions)
     return 1 if rep.errors else 0
+
+
+def publish_summary(svc, ingest_summary: str, resolved: int) -> None:
+    """Écrit le résumé du matin (le bot Matrix le publie), et le dépose dans Nextcloud si configuré."""
+    from .summary import build_summary, write_summary
+
+    s = svc.s
+    allowed = set(s._list(s.summary_groups)) or None
+    text = build_summary(svc.facts, ingest_summary, resolved, allowed)
+    path = write_summary(text, s.summary_dir)
+    svc.facts.mark_reported()
+    logging.info("Résumé du matin écrit : %s", path)
+    if s.summary_nextcloud_dir:
+        try:
+            svc.nc.upload(f"{s.summary_nextcloud_dir.rstrip('/')}/{path.name}", text.encode())
+        except Exception:
+            logging.exception("Dépôt du résumé dans Nextcloud en échec")
 
 
 def cmd_night() -> None:
@@ -64,7 +85,8 @@ def cmd_night() -> None:
             continue
         logging.info("Créneau de nuit ouvert jusqu'à %s", b.time())
         try:
-            cmd_ingest(deadline=b.timestamp())
+            # marge de 10 min pour relever les contradictions et écrire le résumé avant la fin du créneau
+            cmd_ingest(deadline=b.timestamp() - 600, morning_summary=True)
         except Exception:
             logging.exception("Indexation de nuit en échec")
         time.sleep(max(60, (b - dt.datetime.now(tz)).total_seconds()))
@@ -106,6 +128,11 @@ def cmd_check() -> int:
                            + httpx.get(svc.s.matrix_homeserver.rstrip("/") + "/_matrix/client/versions",
                                        timeout=10).json()["versions"][-1])
     step("OCR et vision", lambda: svc.vlm.model if svc.vlm else "désactivé (PBKB_VLM_MODEL vide)")
+    step("Valeurs et contradictions", lambda: f"{svc.s.facts_db} (modèle {svc.reasoner.model})"
+         if svc.facts else "désactivé")
+    step("Claude (questions complexes)", lambda: f"{svc.s.claude_model}, extraits exclus : "
+         f"{svc.s.claude_excluded_paths or '—'} / groupes {svc.s.claude_excluded_groups or '—'}"
+         if svc.s.claude_enabled else "désactivé (PBKB_CLAUDE_ENABLED=false)")
     step("Transcription", lambda: svc.asr.model if svc.asr else "désactivée (PBKB_ASR_MODEL vide)")
     step("ffmpeg", lambda: shutil.which("ffmpeg") or _fail("introuvable"))
     dwg_bin = svc.s.dwg_converter_cmd.split()[0]
@@ -130,6 +157,10 @@ def main(argv: list[str] | None = None) -> None:
     t.add_argument("--name", required=True)
     t.add_argument("--groups", required=True, help="groupes séparés par des virgules")
     sub.add_parser("check", help="vérifier la configuration")
+    fb = sub.add_parser("fiche-brouillon", help="brouillon de fiche Markdown d'un équipement, à partir des valeurs relevées")
+    fb.add_argument("equipement")
+    fb.add_argument("--deposer", action="store_true", help="déposer le brouillon dans <fiches>/_Brouillons sur Nextcloud")
+    sub.add_parser("contradictions", help="lister les contradictions ouvertes")
     args = p.parse_args(argv)
 
     if args.cmd == "serve":
@@ -153,6 +184,27 @@ def main(argv: list[str] | None = None) -> None:
         cmd_mcp_token(args.name, [g.strip() for g in args.groups.split(",") if g.strip()])
     elif args.cmd == "check":
         sys.exit(cmd_check())
+    elif args.cmd == "fiche-brouillon":
+        from .fiches import draft_fiche
+
+        svc = get_services()
+        if svc.facts is None:
+            sys.exit("Relevé des valeurs désactivé (PBKB_FACTS_ENABLED=false).")
+        text = draft_fiche(args.equipement, svc.facts)
+        print(text)
+        if args.deposer:
+            folder = svc.s._list(svc.s.fiche_dirs)[0].rstrip("/") + "/_Brouillons"
+            name = re.sub(r"[^\w .-]+", "_", args.equipement).strip() or "fiche"
+            svc.nc.upload(f"{folder}/{name}.md", text.encode())
+            print(f"Déposé dans {folder}/{name}.md")
+    elif args.cmd == "contradictions":
+        import json as _json
+
+        svc = get_services()
+        for c in (svc.facts.contradictions() if svc.facts else []):
+            print(f"- {c['entity']} — {c['attribute']} ({c['kind']}, depuis {c['first_seen'][:10]})")
+            for d in _json.loads(c["detail"]):
+                print(f"    {d['valeur']}{' [fiche]' if d['officielle'] else ''} : {'; '.join(d['sources'])}")
 
 
 if __name__ == "__main__":

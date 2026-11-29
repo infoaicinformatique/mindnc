@@ -174,11 +174,12 @@ def extract_dxf(path: Path, vision: Callable[[bytes, str], str] | None = None, d
     if vision is not None:
         for lay, name in rendered:
             try:
-                desc = vision(render_png(lay, dpi), VISION_PROMPT).strip()
+                png = render_png(lay, dpi)
+                desc = vision(png, VISION_PROMPT).strip()
             except Exception:
                 log.exception("rendu ou vision en échec (%s, %s)", path.name, name)
                 continue
             if desc:
                 n += 1
-                pages.append(Page(n, f"Description visuelle — {name}\n{desc}", "vision", f"{name}, vue"))
+                pages.append(Page(n, f"Description visuelle — {name}\n{desc}", "vision", f"{name}, vue", image=png))
     return pages

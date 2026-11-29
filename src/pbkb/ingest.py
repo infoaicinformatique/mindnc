@@ -20,20 +20,30 @@ from typing import Callable
 from .acl import Acl
 from .cad import dwg_to_dxf, extract_dxf
 from .extract import Page, chunk_pages, extract_pdf
+from .fiches import fiche_facts, fiche_pages, parse_fiche
 from .media import AUDIO_EXT, VIDEO_EXT, DeadlineReached, extract_media
 from .models import OpenAICompat
 from .nextcloud import NextcloudClient, RemoteFile
+from .reliability import FactEngine
 from .store import Store
 
 log = logging.getLogger("pbkb.ingest")
 
 KINDS = {".pdf": "pdf", ".dwg": "cad", ".dxf": "cad", **{e: "media" for e in VIDEO_EXT + AUDIO_EXT}}
-KIND_ORDER = {"pdf": 0, "cad": 1, "media": 2}
-KIND_LABEL = {"pdf": "PDF", "cad": "plans AutoCAD", "media": "vidéos/audios"}
+KIND_ORDER = {"fiche": 0, "pdf": 1, "cad": 2, "media": 3}
+KIND_LABEL = {"fiche": "fiches", "pdf": "PDF", "cad": "plans AutoCAD", "media": "vidéos/audios"}
 
 
-def kind_of(path: str) -> str | None:
-    return KINDS.get(Path(path).suffix.lower())
+def _under(path: str, folder: str) -> bool:
+    p, d = "/" + path.strip("/"), "/" + folder.strip("/")
+    return p == d or p.startswith(d + "/")
+
+
+def kind_of(path: str, fiche_dirs: list[str] = ()) -> str | None:
+    ext = Path(path).suffix.lower()
+    if ext == ".md":
+        return "fiche" if any(_under(path, d) for d in fiche_dirs) else None
+    return KINDS.get(ext)
 
 
 @dataclass
@@ -52,11 +62,14 @@ class Processors:
     frame_every: int = 30
     max_frames: int = 40
     max_file_mb: int = 8000
+    fiche_dirs: list[str] = field(default_factory=list)  # dossiers des fiches Markdown validées
+    facts: FactEngine | None = None  # relevé des valeurs, vote majoritaire, contradictions
 
     def caps(self, kind: str) -> str:
         """Signature des traitements actifs pour ce type : si elle change, le fichier est retraité."""
-        have = {"pdf": [("ocr", self.ocr)], "cad": [("vision", self.vision)],
+        have = {"fiche": [], "pdf": [("ocr", self.ocr)], "cad": [("vision", self.vision)],
                 "media": [("asr", self.transcribe), ("vision", self.vision)]}[kind]
+        have = have + [("faits", self.facts)]
         return ",".join(n for n, f in have if f is not None)
 
 
@@ -69,6 +82,9 @@ class Report:
     deleted: int = 0
     skipped_pages: int = 0
     too_big: int = 0
+    new_contradictions: int = 0
+    resolved_contradictions: int = 0
+    fact_status: Counter = field(default_factory=Counter)
     by_kind: Counter = field(default_factory=Counter)
     errors: list[str] = field(default_factory=list)
     stopped_by_deadline: bool = False
@@ -79,6 +95,11 @@ class Report:
              f"{self.acl_updated} droits mis à jour, {self.deleted} retirés, "
              f"{self.skipped_pages} pages scannées non lues (OCR désactivé), "
              f"{self.too_big} fichiers trop volumineux, {len(self.errors)} erreurs")
+        if self.fact_status:
+            s += "; valeurs relevées : " + ", ".join(f"{n} {k}" for k, n in sorted(self.fact_status.items()))
+        if self.new_contradictions or self.resolved_contradictions:
+            s += (f"; {self.new_contradictions} nouvelle(s) contradiction(s), "
+                  f"{self.resolved_contradictions} résolue(s)")
         if self.stopped_by_deadline:
             s += " — arrêt à l'heure de fin du créneau, la suite reprendra la nuit prochaine"
         return s
@@ -101,6 +122,11 @@ class State:
 
 
 def extract_file(kind: str, local: Path, proc: Processors, deadline_check: Callable[[], None]) -> list[Page]:
+    if kind == "fiche":
+        fiche = parse_fiche(local.read_text(encoding="utf-8", errors="replace"), local.stem)
+        pages = fiche_pages(fiche)
+        pages[0].facts = fiche_facts(fiche)
+        return pages
     if kind == "pdf":
         return extract_pdf(local.read_bytes(), proc.ocr, proc.min_native_chars, proc.dpi)
     if kind == "cad":
@@ -120,7 +146,7 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
     present: dict[str, RemoteFile] = {}
     for root in roots:
         for f in nc.walk(root):
-            if kind_of(f.path):
+            if kind_of(f.path, proc.fiche_dirs):
                 present[f.file_id] = f
     rep.seen = len(present)
 
@@ -128,6 +154,8 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
     for fid in list(state.files):
         if fid not in present:
             store.delete_file(fid)
+            if proc.facts:
+                proc.facts.store.delete_file(fid)
             del state.files[fid]
             rep.deleted += 1
     state.save()
@@ -136,15 +164,17 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
         if deadline is not None and time.time() >= deadline:
             raise DeadlineReached()
 
-    order = sorted(present.items(), key=lambda kv: (KIND_ORDER[kind_of(kv[1].path)], kv[1].path))
+    order = sorted(present.items(), key=lambda kv: (KIND_ORDER[kind_of(kv[1].path, proc.fiche_dirs)], kv[1].path))
     for fid, f in order:
-        kind = kind_of(f.path)
+        kind = kind_of(f.path, proc.fiche_dirs)
         groups = acl.groups_for(f.path)
         caps = proc.caps(kind)
         known = state.files.get(fid)
         if known and known["etag"] == f.etag and known.get("caps", caps) == caps:
             if known.get("groups") != groups or known.get("path") != f.path:
                 store.set_groups(fid, groups)
+                if proc.facts:
+                    proc.facts.store.set_groups(fid, groups)
                 known.update(groups=groups, path=f.path)
                 rep.acl_updated += 1
                 state.save()
@@ -174,6 +204,11 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
                      "groups": groups, "link": nc.link(fid)},
                     chunks, vectors, {p.number: (p.method, p.label) for p in pages},
                 )
+            if proc.facts:
+                deadline_check()
+                counts = proc.facts.process_file(fid, f.path, f.name, groups, pages,
+                                                 official=kind == "fiche" and pages[0].method == "fiche")
+                rep.fact_status.update(counts)
             state.files[fid] = {"etag": f.etag, "path": f.path, "groups": groups, "kind": kind, "caps": caps,
                                 "chunks": len(chunks), "pages": len(pages)}
             state.save()
@@ -186,4 +221,6 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
         except Exception as e:  # un fichier en erreur ne bloque pas les autres
             log.exception("échec sur %s", f.path)
             rep.errors.append(f"{f.path}: {e}")
+    if proc.facts:
+        rep.new_contradictions, rep.resolved_contradictions = proc.facts.store.refresh_contradictions()
     return rep
