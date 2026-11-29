@@ -85,14 +85,16 @@ def addressed_text(msg: Incoming, bot_id: str, bot_names: list[str]) -> str | No
     return re.sub(pattern, "", body, flags=re.I).strip()
 
 
-def render(text: str, reply_to: Incoming) -> dict:
-    """Contenu m.room.message en Markdown → HTML, en réponse au message reçu."""
+def render(text: str, reply_to: Incoming | None = None) -> dict:
+    """Contenu m.room.message en Markdown → HTML, en réponse au message reçu (si fourni)."""
     content = {
         "msgtype": "m.text",
         "body": text,
         "format": "org.matrix.custom.html",
         "formatted_body": md.markdown(html.escape(text, quote=False), extensions=["nl2br", "sane_lists"]),
     }
+    if reply_to is None:
+        return content
     if reply_to.thread_root:
         content["m.relates_to"] = {"rel_type": "m.thread", "event_id": reply_to.thread_root,
                                    "is_falling_back": False,
@@ -107,11 +109,12 @@ class Brain:
     """Décide quoi répondre. Indépendant de la bibliothèque Matrix (testable)."""
 
     def __init__(self, bot_id: str, bot_names: list[str], resolver: UserResolver,
-                 groups_for_user: Callable[[str], list[str]], ask: Callable[[str, list[str]], str]):
+                 groups_for_user: Callable[[str], list[str]],
+                 ask: Callable[[str, list[str], str, Callable[[str], None] | None], str]):
         self.bot_id, self.bot_names, self.resolver = bot_id, bot_names, resolver
         self.groups_for_user, self.ask = groups_for_user, ask
 
-    def reply(self, msg: Incoming) -> str | None:
+    def reply(self, msg: Incoming, notify: Callable[[str], None] | None = None) -> str | None:
         if msg.sender == self.bot_id:
             return None
         question = addressed_text(msg, self.bot_id, self.bot_names)
@@ -125,7 +128,7 @@ class Brain:
         try:
             groups = self.groups_for_user(uid)
             log.info("question de %s (%s, groupes %s)", msg.sender, uid, groups)
-            return self.ask(question, groups)
+            return self.ask(question, groups, uid, notify)
         except Exception:
             log.exception("échec de la réponse à %s", msg.event_id)
             return ERROR
@@ -136,7 +139,7 @@ class Brain:
 class MatrixBot:
     def __init__(self, homeserver: str, user_id: str, password: str, store_path: str, brain: Brain,
                  device_name: str = "Hermès (base de connaissances)", allowed_inviter_server: str | None = None,
-                 access_token: str = ""):
+                 access_token: str = "", summary_room: str = "", summary_dir: str = "data/resumes"):
         from nio import AsyncClient, AsyncClientConfig
 
         self.store = Path(store_path)
@@ -144,6 +147,8 @@ class MatrixBot:
         self.creds_file = self.store / "credentials.json"
         self.password = password
         self.access_token = access_token
+        self.summary_room = summary_room
+        self.summary_file = Path(summary_dir) / "a_publier.md"
         self.device_name = device_name
         self.brain = brain
         self.allowed_server = allowed_inviter_server
@@ -194,8 +199,13 @@ class MatrixBot:
         if msg.sender == self.client.user_id or addressed_text(msg, self.brain.bot_id, self.brain.bot_names) is None:
             return
         await self.client.room_typing(room.room_id, True, timeout=120_000)
+        loop = asyncio.get_running_loop()
+
+        def notify(note: str) -> None:  # appelé depuis le fil de calcul (ex. escalade vers Claude)
+            asyncio.run_coroutine_threadsafe(self._send(room.room_id, render(note, msg)), loop).result(30)
+
         try:
-            text = await asyncio.to_thread(self.brain.reply, msg)
+            text = await asyncio.to_thread(self.brain.reply, msg, notify)
         finally:
             await self.client.room_typing(room.room_id, False)
         if text:
@@ -219,6 +229,25 @@ class MatrixBot:
         await self.client.join(room.room_id)
         log.info("salon rejoint : %s (invité par %s)", room.room_id, event.sender)
 
+    async def post_summaries(self, every: float = 60) -> None:
+        """Publie le résumé du matin écrit par l'indexation de nuit (fichier a_publier.md)."""
+        from nio import JoinResponse
+
+        while True:
+            try:
+                if self.summary_room and self.summary_file.exists():
+                    room_id = self.summary_room
+                    if room_id not in self.client.rooms:
+                        resp = await self.client.join(room_id)
+                        if isinstance(resp, JoinResponse):
+                            room_id = resp.room_id
+                    await self._send(room_id, render(self.summary_file.read_text(encoding="utf-8")))
+                    self.summary_file.unlink()
+                    log.info("résumé du matin publié dans %s", room_id)
+            except Exception:
+                log.exception("publication du résumé du matin en échec")
+            await asyncio.sleep(every)
+
     async def run(self) -> None:
         from nio import InviteMemberEvent, MegolmEvent, RoomMessageText
 
@@ -233,7 +262,11 @@ class MatrixBot:
         self.client.add_event_callback(self.on_undecryptable, MegolmEvent)
         self.client.add_event_callback(self.on_invite, InviteMemberEvent)
         log.info("bot Matrix prêt (%s)", self.client.user_id)
-        await self.client.sync_forever(timeout=30_000, full_state=True, loop_sleep_time=500)
+        poster = asyncio.create_task(self.post_summaries())
+        try:
+            await self.client.sync_forever(timeout=30_000, full_state=True, loop_sleep_time=500)
+        finally:
+            poster.cancel()
 
     async def close(self) -> None:
         await self.client.close()
@@ -243,9 +276,11 @@ def run_bot(services) -> None:
     s = services.s
     resolver = UserResolver(s.matrix_server_name, s.matrix_user_map_file)
     brain = Brain(s.matrix_user_id, [n.strip() for n in s.matrix_bot_names.split(",") if n.strip()],
-                  resolver, services.groups_for_user, lambda q, g: services.ask(q, g).text)
+                  resolver, services.groups_for_user,
+                  lambda q, g, uid, notify: services.ask(q, g, uid, notify).text)
     bot = MatrixBot(s.matrix_homeserver, s.matrix_user_id, s.matrix_password, s.matrix_store_path,
-                    brain, allowed_inviter_server=s.matrix_server_name, access_token=s.matrix_access_token)
+                    brain, allowed_inviter_server=s.matrix_server_name, access_token=s.matrix_access_token,
+                    summary_room=s.summary_room, summary_dir=s.summary_dir)
 
     async def main():
         try:

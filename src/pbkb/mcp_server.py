@@ -88,4 +88,17 @@ def build_mcp(services: Services | None = None) -> MCPServer:
         documents autorisés, avec citations [n] et liste des sources."""
         return svc.ask(question, svc.acl().effective(_caller_groups())).text
 
+    @mcp.tool()
+    def list_contradictions() -> list[dict]:
+        """Contradictions ouvertes entre documents (ou écarts avec une fiche validée), limitées
+        aux documents autorisés pour ce client."""
+        import json as _json
+
+        if svc.facts is None:
+            return []
+        allowed = set(svc.acl().effective(_caller_groups()))
+        return [{"equipement": c["entity"], "attribut": c["attribute"],
+                 "type": c["kind"], "depuis": c["first_seen"][:10], "versions": _json.loads(c["detail"])}
+                for c in svc.facts.contradictions() if set(_json.loads(c["groups"] or "[]")) & allowed]
+
     return mcp

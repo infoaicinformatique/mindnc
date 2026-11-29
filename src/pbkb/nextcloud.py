@@ -123,6 +123,11 @@ class NextcloudClient:
                 for block in r.iter_bytes(1 << 20):
                     fh.write(block)
 
+    def upload(self, path: str, data: bytes) -> None:
+        """Dépose un fichier (le compte de service doit avoir le droit d'écriture sur ce dossier)."""
+        r = self.http.put(self._dav_url(path), content=data)
+        r.raise_for_status()
+
     def link(self, file_id: str) -> str:
         return f"{self.base}/f/{file_id}"
 
