@@ -59,6 +59,10 @@ class FakeNextcloud:
     def download(self, path):
         return self.files[path][1]
 
+    def download_to(self, path, dest):
+        with open(dest, "wb") as fh:
+            fh.write(self.files[path][1])
+
     def link(self, fid):
         return f"https://cloud.test/f/{fid}"
 

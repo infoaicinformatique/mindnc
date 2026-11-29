@@ -1,4 +1,4 @@
-# Base de connaissances IA Palm Beach — phase 1 (MVP)
+# Base de connaissances IA Palm Beach — phases 1 et 2
 
 RAG local sur les documents techniques du Palm Beach stockés dans Nextcloud, interrogé depuis le **chat PBCAN** (Element / Matrix).
 Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AIC Informatique, nov. 2026).
@@ -15,7 +15,24 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
 - Réponses **sourcées** : citations `[n]` avec document, page et lien Nextcloud. Le bot dit « je ne trouve pas » plutôt que d'inventer, et une **contradiction** entre documents est signalée par ⚠️.
 - **Serveur MCP** (`/mcp/`) pour **Hermes Agent** et les autres agents, avec un jeton par client et des droits par jeton.
 
-**Phases suivantes** (non incluses) : AutoCAD DWG→DXF, vidéos et audios (Whisper/Voxtral), vote majoritaire, fiches Markdown « cerveau » validées (Obsidian), résumé des contradictions du matin, envoi à Claude des extraits filtrés pour les questions complexes, outil de calcul.
+**Contenu de la phase 2**
+- **Plans AutoCAD (DWG, DXF)** : le DWG est converti en DXF (LibreDWG, inclus dans l'image, ou ODA File Converter). Le DXF fournit sans modèle les valeurs exactes :
+  - textes par calque ;
+  - **cotes avec leur valeur mesurée** (et la valeur réelle quand le texte de cote est forcé) ;
+  - **symboles (blocs) comptés avec leurs attributs** (repère, référence, adresse IP…) ;
+  - calques et unités ;
+  - une unité citable par présentation (« espace objet », « présentation A1 »).
+
+  Si un modèle de vision est configuré, chaque présentation est aussi rendue en image (A3) et décrite.
+- **Vidéos et audios** (mp4, mov, mkv, avi, webm, mp3, wav, m4a, ogg, flac…) :
+  - transcription horodatée par Whisper ou Voxtral (endpoint `/v1/audio/transcriptions` de vLLM), en tronçons de 10 min ;
+  - une image toutes les 30 s analysée par le modèle de vision, les images quasi identiques étant écartées ;
+  - citations par horodatage (« visite TGBT.mp4, 02:15–03:10 », « image à 04:30 »).
+- **Ordre de nuit** : PDF, puis plans, puis vidéos, comme le chargement initial prévu par le concept. Une vidéo interrompue à 6 h est reprise la nuit suivante. Les fichiers sont téléchargés en flux, sans tout charger en mémoire.
+- **Retraitement automatique** : un fichier indexé sans OCR, sans vision ou sans transcription est retraité dès que ce traitement est configuré.
+- **Prudence des réponses** : les cotes DXF sont présentées comme exactes, et les lectures visuelles et transcriptions comme « à vérifier ».
+
+**Phases suivantes** (non incluses) : vote majoritaire (zooms, deux modèles de vision, croisement DXF), fiches Markdown « cerveau » validées (Obsidian), résumé des contradictions du matin, envoi à Claude des extraits filtrés pour les questions complexes, outil de calcul.
 
 ## Architecture
 
@@ -42,7 +59,8 @@ Le bot de ce service applique donc les droits de la personne réelle. Hermes Age
 - Des endpoints compatibles OpenAI joignables depuis la VM :
   - un **LLM** sur la RTX PRO 4500 (vLLM) ;
   - un modèle d'**embeddings**, par exemple `Qwen/Qwen3-Embedding-4B` (`vllm serve … --task embed`) ;
-  - optionnel : un modèle de **vision** sur les 5090 pour l'OCR des scans.
+  - optionnel : un modèle de **vision** sur les 5090 pour l'OCR des scans, la lecture des plans et les images des vidéos ;
+  - optionnel : un modèle de **transcription** (Whisper large-v3 ou Voxtral) servi par vLLM sur les 5090.
 - Un **compte de service Nextcloud** (`svc-hermes`) qui a accès en lecture seule aux dossiers de la base, avec un mot de passe d'application. Il faut aussi un compte admin ou sous-admin pour lire les groupes des utilisateurs.
 
 ### 2. Compte Matrix du bot

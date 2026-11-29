@@ -43,6 +43,12 @@ class Services:
             return None
         return OpenAICompat(self.s.vlm_base_url, self.s.vlm_api_key, self.s.vlm_model, timeout=300)
 
+    @cached_property
+    def asr(self) -> OpenAICompat | None:
+        if not self.s.asr_model:
+            return None
+        return OpenAICompat(self.s.asr_base_url, self.s.asr_api_key, self.s.asr_model, timeout=900)
+
     def acl(self) -> Acl:  # relu à chaque appel : une modification de acl.yaml s'applique sans redémarrage
         return Acl.load(self.s.acl_file)
 

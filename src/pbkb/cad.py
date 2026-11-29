@@ -1,0 +1,184 @@
+"""Plans AutoCAD : DWG → DXF (valeurs exactes) + rendu image (analyse visuelle).
+
+Le DXF donne les informations « sûres » sans modèle : textes, cotes avec leur valeur mesurée,
+symboles (blocs) et leurs attributs (référence, adresse IP, repère…), calques. Le rendu image
+est en plus décrit par le modèle de vision, pour ce que seule la lecture du dessin révèle.
+"""
+
+from __future__ import annotations
+
+import logging
+import shlex
+import subprocess
+import tempfile
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Callable
+
+from .extract import Page
+
+log = logging.getLogger("pbkb.cad")
+
+INSUNITS = {0: "", 1: "po", 2: "pi", 4: "mm", 5: "cm", 6: "m", 14: "dm"}
+
+VISION_PROMPT = (
+    "Ce rendu provient d'un plan AutoCAD du Palm Beach (Cannes). Décris de façon factuelle ce qui "
+    "y figure : type de plan, locaux et leurs noms, équipements et symboles visibles avec leur "
+    "position relative, légende, cartouche (titre, indice, date). Recopie exactement les valeurs "
+    "lisibles. N'invente rien ; si un élément est illisible, dis-le."
+)
+
+
+class ConversionError(RuntimeError):
+    pass
+
+
+def dwg_to_dxf(dwg: Path, out_dir: Path, command: str, timeout: int = 900) -> Path:
+    """Convertit un DWG avec la commande configurée. `{input}` / `{output}` / `{outdir}` sont remplacés.
+
+    LibreDWG : ``dwg2dxf --as r2018 -y -o {output} {input}``
+    ODA File Converter : ``ODAFileConverter {indir} {outdir} ACAD2018 DXF 0 1 {name}``
+    """
+    out = out_dir / (dwg.stem + ".dxf")
+    args = [a.format(input=str(dwg), output=str(out), outdir=str(out_dir), indir=str(dwg.parent),
+                     name=dwg.name) for a in shlex.split(command)]
+    try:
+        res = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError as e:
+        raise ConversionError(f"convertisseur DWG introuvable : {args[0]}") from e
+    except subprocess.TimeoutExpired as e:
+        raise ConversionError(f"conversion DWG trop longue (> {timeout} s)") from e
+    if not out.exists() or out.stat().st_size == 0:
+        raise ConversionError(f"conversion DWG en échec (code {res.returncode}) : {res.stderr.strip()[-400:]}")
+    return out
+
+
+def _clean(s: str) -> str:
+    return " ".join(str(s).split())
+
+
+def _fmt(v: float) -> str:
+    return f"{v:.3f}".rstrip("0").rstrip(".")
+
+
+def _load(path: Path):
+    import ezdxf
+    from ezdxf import recover
+
+    try:
+        return ezdxf.readfile(path)
+    except ezdxf.DXFStructureError:
+        doc, auditor = recover.readfile(path)
+        log.warning("DXF réparé (%d erreurs) : %s", len(auditor.errors), path.name)
+        return doc
+
+
+def describe_layout(layout, units: str) -> str:
+    texts: list[tuple[str, str]] = []
+    dims: list[tuple[str, str]] = []
+    blocks: Counter = Counter()
+    attribs: dict[str, list[str]] = defaultdict(list)
+    for e in layout:
+        t = e.dxftype()
+        layer = e.dxf.get("layer", "0")
+        if t == "TEXT":
+            if _clean(e.dxf.text):
+                texts.append((layer, _clean(e.dxf.text)))
+        elif t == "MTEXT":
+            if _clean(e.plain_text()):
+                texts.append((layer, _clean(e.plain_text())))
+        elif t == "DIMENSION":
+            try:
+                m = e.get_measurement()
+                value = _fmt(m) if isinstance(m, (int, float)) else _fmt(abs(m))
+            except Exception:
+                value = "?"
+            override = _clean(e.dxf.get("text", ""))
+            shown = override.replace("<>", value) if override and override != "<>" else value
+            label = f"{shown} {units}".strip()
+            if shown != value:
+                label += f" (mesure réelle {value} {units})".rstrip()
+            dims.append((layer, label))
+        elif t == "INSERT":
+            name = e.dxf.name
+            if name.startswith("*"):  # blocs anonymes (cotes, hachures)
+                continue
+            blocks[name] += 1
+            vals = [f"{a.dxf.tag}={_clean(a.dxf.text)}" for a in e.attribs if _clean(a.dxf.text)]
+            if vals:
+                attribs[name].append(", ".join(vals))
+        elif t == "MULTILEADER":
+            try:
+                txt = _clean(e.context.mtext.default_content) if e.context.mtext else ""
+                if txt:
+                    texts.append((layer, txt))
+            except Exception:
+                pass
+
+    parts = []
+    if texts:
+        by_layer = defaultdict(list)
+        for layer, txt in texts:
+            by_layer[layer].append(txt)
+        parts.append("Textes :\n" + "\n".join(f"- [{l}] " + " | ".join(v) for l, v in sorted(by_layer.items())))
+    if dims:
+        parts.append("Cotes (valeurs du dessin) :\n" + "\n".join(f"- [{l}] {d}" for l, d in dims))
+    if blocks:
+        lines = []
+        for name, n in blocks.most_common():
+            line = f"- {name} × {n}"
+            if attribs.get(name):
+                line += " : " + " ; ".join(attribs[name][:50])
+                if len(attribs[name]) > 50:
+                    line += f" ; … ({len(attribs[name]) - 50} autres)"
+            lines.append(line)
+        parts.append("Symboles (blocs) et attributs :\n" + "\n".join(lines))
+    return "\n\n".join(parts)
+
+
+def render_png(layout, dpi: int = 150) -> bytes:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from ezdxf.addons.drawing import matplotlib as draw
+
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "plan.png"
+        draw.qsave(layout, str(out), bg="#FFFFFF", dpi=dpi, size_inches=(16.5, 11.7))  # A3 paysage
+        return out.read_bytes()
+
+
+def extract_dxf(path: Path, vision: Callable[[bytes, str], str] | None = None, dpi: int = 150) -> list[Page]:
+    """Une « page » par présentation (Objet + présentations papier non vides), puis, si un modèle de
+    vision est configuré, une page de description visuelle par présentation."""
+    doc = _load(path)
+    units = INSUNITS.get(int(doc.header.get("$INSUNITS", 0) or 0), "")
+    pages: list[Page] = []
+    layouts = [doc.modelspace()] + [doc.layouts.get(n) for n in doc.layouts.names_in_taborder() if n != "Model"]
+    layers = sorted(l.dxf.name for l in doc.layers)
+    n = 0
+    rendered = []
+    for lay in layouts:
+        if len(lay) == 0:
+            continue
+        name = "espace objet" if lay.name == "Model" else f"présentation {lay.name}"
+        body = describe_layout(lay, units)
+        if not body:
+            continue
+        n += 1
+        head = f"Plan AutoCAD — {name}" + (f" — unités : {units}" if units else "")
+        if n == 1 and layers:
+            head += "\nCalques : " + ", ".join(layers[:200])
+        pages.append(Page(n, head + "\n\n" + body, "dxf", name))
+        rendered.append((lay, name))
+    if vision is not None:
+        for lay, name in rendered:
+            try:
+                desc = vision(render_png(lay, dpi), VISION_PROMPT).strip()
+            except Exception:
+                log.exception("rendu ou vision en échec (%s, %s)", path.name, name)
+                continue
+            if desc:
+                n += 1
+                pages.append(Page(n, f"Description visuelle — {name}\n{desc}", "vision", f"{name}, vue"))
+    return pages

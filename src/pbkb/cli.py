@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import logging
+import shutil
 import sys
 import time
 from zoneinfo import ZoneInfo
@@ -12,7 +13,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from .config import get_settings
-from .ingest import State, run_ingest
+from .ingest import Processors, State, run_ingest
 from .services import get_services
 
 
@@ -35,11 +36,16 @@ def night_window(now: dt.datetime, start: str, end: str) -> tuple[dt.datetime, d
 def cmd_ingest(deadline: float | None = None) -> int:
     svc = get_services()
     s = svc.s
-    rep = run_ingest(
-        svc.nc, svc.store, svc.embedder, svc.acl(), State("data/state.json"), s.roots,
-        svc.vlm.ocr_image if svc.vlm else None, s.chunk_size, s.chunk_overlap,
-        s.min_native_chars, s.ocr_dpi, deadline,
+    proc = Processors(
+        ocr=svc.vlm.ocr_image if svc.vlm else None,
+        vision=svc.vlm.describe_image if svc.vlm else None,
+        transcribe=(lambda audio, name: svc.asr.transcribe(audio, name, s.asr_language)) if svc.asr else None,
+        dwg_cmd=s.dwg_converter_cmd, chunk_size=s.chunk_size, overlap=s.chunk_overlap,
+        min_native_chars=s.min_native_chars, dpi=s.ocr_dpi, cad_dpi=s.cad_render_dpi,
+        segment_seconds=s.audio_segment_seconds, frame_every=s.video_frame_every,
+        max_frames=s.video_max_frames, max_file_mb=s.max_file_mb,
     )
+    rep = run_ingest(svc.nc, svc.store, svc.embedder, svc.acl(), State("data/state.json"), s.roots, proc, deadline)
     logging.info("Indexation terminée : %s", rep.summary())
     for e in rep.errors:
         logging.error("  %s", e)
@@ -73,6 +79,10 @@ def cmd_mcp_token(name: str, groups: list[str]) -> None:
     print(f"  - name: {name}\n    sha256: \"{digest}\"\n    groups: [{', '.join(groups)}]")
 
 
+def _fail(msg: str):
+    raise RuntimeError(msg)
+
+
 def cmd_check() -> int:
     """Vérifie les connexions (Nextcloud, Qdrant, modèles) avant la mise en service."""
     svc = get_services()
@@ -95,7 +105,11 @@ def cmd_check() -> int:
     step("Matrix", lambda: f"{svc.s.matrix_user_id} via {svc.s.matrix_homeserver} — "
                            + httpx.get(svc.s.matrix_homeserver.rstrip("/") + "/_matrix/client/versions",
                                        timeout=10).json()["versions"][-1])
-    step("OCR (vision)", lambda: svc.vlm.model if svc.vlm else "désactivé (PBKB_VLM_MODEL vide)")
+    step("OCR et vision", lambda: svc.vlm.model if svc.vlm else "désactivé (PBKB_VLM_MODEL vide)")
+    step("Transcription", lambda: svc.asr.model if svc.asr else "désactivée (PBKB_ASR_MODEL vide)")
+    step("ffmpeg", lambda: shutil.which("ffmpeg") or _fail("introuvable"))
+    dwg_bin = svc.s.dwg_converter_cmd.split()[0]
+    step("Convertisseur DWG", lambda: shutil.which(dwg_bin) or _fail(f"introuvable : {dwg_bin}"))
     return 0 if ok else 1
 
 

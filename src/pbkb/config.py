@@ -50,6 +50,21 @@ class Settings(BaseSettings):
     vlm_api_key: str = "local"
     vlm_model: str = ""
 
+    # Transcription audio/vidéo (Whisper ou Voxtral via vLLM ; vide = transcription désactivée)
+    asr_base_url: str = "http://rtx5090:8002/v1"
+    asr_api_key: str = "local"
+    asr_model: str = ""
+    asr_language: str = "fr"
+    audio_segment_seconds: int = 600
+
+    # --- Phase 2 : AutoCAD et vidéos -----------------------------------
+    # Commande de conversion DWG → DXF ({input}, {output}, {outdir}, {indir}, {name} remplacés).
+    dwg_converter_cmd: str = "dwg2dxf --as r2018 -y -o {output} {input}"
+    cad_render_dpi: int = 150
+    video_frame_every: int = 30  # une image analysée toutes les N secondes au plus
+    video_max_frames: int = 40
+    max_file_mb: int = 8000  # au-delà, le fichier est ignoré (signalé dans le rapport)
+
     # --- Index ----------------------------------------------------------
     qdrant_url: str = "http://qdrant:6333"
     qdrant_collection: str = "palmbeach_kb"

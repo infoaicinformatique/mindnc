@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from pbkb.acl import Acl
 from pbkb.config import Settings
-from pbkb.ingest import State, run_ingest
+from pbkb.ingest import Processors, State, run_ingest
 from pbkb.mcp_server import new_token
 from pbkb.services import Services
 
@@ -33,7 +33,7 @@ def svc(tmp_path, store):
     })
     nc.groups = {"ada": ["kb-tous"], "boss": ["admin"]}
     run_ingest(nc, store, FakeEmbedder(), Acl.load(acl_file), State(tmp_path / "st.json"), ["/KB"],
-               None, 400, 50, 20, 72)
+               Processors(chunk_size=400, overlap=50, min_native_chars=20, dpi=72))
     sv.__dict__.update(nc=nc, store=store, embedder=FakeEmbedder(), llm=FakeLLM())
     sv.hermes_token = hermes_tok
     return sv

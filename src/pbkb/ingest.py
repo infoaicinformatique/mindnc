@@ -1,24 +1,63 @@
 """Indexation : parcourt Nextcloud, ne retraite que les fichiers nouveaux ou modifiés,
-supprime de l'index les fichiers disparus, et met à jour les droits si acl.yaml a changé."""
+supprime de l'index les fichiers disparus, et met à jour les droits si acl.yaml a changé.
+
+Aiguillage par type (ordre de traitement de nuit = ordre du chargement initial du concept) :
+PDF → plans AutoCAD (DWG/DXF) → vidéos et audios. Un fichier est retraité aussi quand un
+traitement qui manquait à son premier passage devient disponible (ex. OCR, transcription).
+"""
 
 from __future__ import annotations
 
 import json
 import logging
+import tempfile
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
 from .acl import Acl
-from .extract import chunk_pages, extract_pdf
+from .cad import dwg_to_dxf, extract_dxf
+from .extract import Page, chunk_pages, extract_pdf
+from .media import AUDIO_EXT, VIDEO_EXT, DeadlineReached, extract_media
 from .models import OpenAICompat
 from .nextcloud import NextcloudClient, RemoteFile
 from .store import Store
 
 log = logging.getLogger("pbkb.ingest")
 
-SUPPORTED = (".pdf",)  # MVP : PDF uniquement (AutoCAD, vidéos, audios : phase 2)
+KINDS = {".pdf": "pdf", ".dwg": "cad", ".dxf": "cad", **{e: "media" for e in VIDEO_EXT + AUDIO_EXT}}
+KIND_ORDER = {"pdf": 0, "cad": 1, "media": 2}
+KIND_LABEL = {"pdf": "PDF", "cad": "plans AutoCAD", "media": "vidéos/audios"}
+
+
+def kind_of(path: str) -> str | None:
+    return KINDS.get(Path(path).suffix.lower())
+
+
+@dataclass
+class Processors:
+    """Traitements disponibles (None = désactivé) et réglages."""
+    ocr: Callable[[bytes], str] | None = None
+    vision: Callable[[bytes, str], str] | None = None
+    transcribe: Callable[[bytes, str], dict] | None = None
+    dwg_cmd: str = "dwg2dxf --as r2018 -y -o {output} {input}"
+    chunk_size: int = 1200
+    overlap: int = 200
+    min_native_chars: int = 40
+    dpi: int = 300
+    cad_dpi: int = 150
+    segment_seconds: int = 600
+    frame_every: int = 30
+    max_frames: int = 40
+    max_file_mb: int = 8000
+
+    def caps(self, kind: str) -> str:
+        """Signature des traitements actifs pour ce type : si elle change, le fichier est retraité."""
+        have = {"pdf": [("ocr", self.ocr)], "cad": [("vision", self.vision)],
+                "media": [("asr", self.transcribe), ("vision", self.vision)]}[kind]
+        return ",".join(n for n, f in have if f is not None)
 
 
 @dataclass
@@ -29,13 +68,17 @@ class Report:
     acl_updated: int = 0
     deleted: int = 0
     skipped_pages: int = 0
+    too_big: int = 0
+    by_kind: Counter = field(default_factory=Counter)
     errors: list[str] = field(default_factory=list)
     stopped_by_deadline: bool = False
 
     def summary(self) -> str:
-        s = (f"{self.seen} fichiers vus, {self.indexed} indexés, {self.unchanged} inchangés, "
+        kinds = ", ".join(f"{n} {KIND_LABEL[k]}" for k, n in sorted(self.by_kind.items()))
+        s = (f"{self.seen} fichiers vus, {self.indexed} indexés ({kinds or 'aucun'}), {self.unchanged} inchangés, "
              f"{self.acl_updated} droits mis à jour, {self.deleted} retirés, "
-             f"{self.skipped_pages} pages scannées non lues (OCR désactivé), {len(self.errors)} erreurs")
+             f"{self.skipped_pages} pages scannées non lues (OCR désactivé), "
+             f"{self.too_big} fichiers trop volumineux, {len(self.errors)} erreurs")
         if self.stopped_by_deadline:
             s += " — arrêt à l'heure de fin du créneau, la suite reprendra la nuit prochaine"
         return s
@@ -57,14 +100,27 @@ class State:
         tmp.replace(self.path)
 
 
+def extract_file(kind: str, local: Path, proc: Processors, deadline_check: Callable[[], None]) -> list[Page]:
+    if kind == "pdf":
+        return extract_pdf(local.read_bytes(), proc.ocr, proc.min_native_chars, proc.dpi)
+    if kind == "cad":
+        dxf = local
+        if local.suffix.lower() == ".dwg":
+            out_dir = local.parent / "dxf"  # dossier distinct (ODA File Converter l'exige)
+            out_dir.mkdir(exist_ok=True)
+            dxf = dwg_to_dxf(local, out_dir, proc.dwg_cmd)
+        return extract_dxf(dxf, proc.vision, proc.cad_dpi)
+    return extract_media(local, proc.transcribe, proc.vision, proc.segment_seconds, proc.frame_every,
+                         proc.max_frames, deadline_check)
+
+
 def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: Acl, state: State,
-               roots: list[str], ocr: Callable[[bytes], str] | None, chunk_size: int, overlap: int,
-               min_native_chars: int, dpi: int, deadline: float | None = None) -> Report:
+               roots: list[str], proc: Processors, deadline: float | None = None) -> Report:
     rep = Report()
     present: dict[str, RemoteFile] = {}
     for root in roots:
         for f in nc.walk(root):
-            if f.path.lower().endswith(SUPPORTED):
+            if kind_of(f.path):
                 present[f.file_id] = f
     rep.seen = len(present)
 
@@ -76,10 +132,17 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
             rep.deleted += 1
     state.save()
 
-    for fid, f in sorted(present.items(), key=lambda kv: kv[1].path):
+    def deadline_check() -> None:
+        if deadline is not None and time.time() >= deadline:
+            raise DeadlineReached()
+
+    order = sorted(present.items(), key=lambda kv: (KIND_ORDER[kind_of(kv[1].path)], kv[1].path))
+    for fid, f in order:
+        kind = kind_of(f.path)
         groups = acl.groups_for(f.path)
+        caps = proc.caps(kind)
         known = state.files.get(fid)
-        if known and known["etag"] == f.etag:
+        if known and known["etag"] == f.etag and known.get("caps", caps) == caps:
             if known.get("groups") != groups or known.get("path") != f.path:
                 store.set_groups(fid, groups)
                 known.update(groups=groups, path=f.path)
@@ -88,29 +151,38 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
             else:
                 rep.unchanged += 1
             continue
-        if deadline is not None and time.time() >= deadline:
-            rep.stopped_by_deadline = True
-            break
+        if f.size > proc.max_file_mb * 1024 * 1024:
+            rep.too_big += 1
+            log.warning("ignoré (trop volumineux, %d Mo) : %s", f.size // 2**20, f.path)
+            continue
         try:
-            data = nc.download(f.path)
-            pages = extract_pdf(data, ocr, min_native_chars, dpi)
+            deadline_check()
+            with tempfile.TemporaryDirectory(prefix="pbkb-") as tmp:
+                local = Path(tmp) / Path(f.path).name
+                nc.download_to(f.path, local)
+                pages = extract_file(kind, local, proc, deadline_check)
             rep.skipped_pages += sum(1 for p in pages if p.method == "skipped")
-            chunks = chunk_pages(pages, chunk_size, overlap)
+            chunks = chunk_pages(pages, proc.chunk_size, proc.overlap)
             store.delete_file(fid)
             if chunks:
-                vectors = embedder.embed([f"{f.name} — page {p}\n{t}" for p, _, t in chunks])
+                labels = {p.number: p.label for p in pages}
+                vectors = embedder.embed([f"{f.name} — {labels[p]}\n{t}" for p, _, t in chunks])
                 store.ensure(len(vectors[0]))
                 store.upsert(
                     fid,
-                    {"file_id": fid, "path": f.path, "name": f.name, "etag": f.etag,
+                    {"file_id": fid, "path": f.path, "name": f.name, "etag": f.etag, "kind": kind,
                      "groups": groups, "link": nc.link(fid)},
-                    chunks, vectors, {p.number: p.method for p in pages},
+                    chunks, vectors, {p.number: (p.method, p.label) for p in pages},
                 )
-            state.files[fid] = {"etag": f.etag, "path": f.path, "groups": groups,
+            state.files[fid] = {"etag": f.etag, "path": f.path, "groups": groups, "kind": kind, "caps": caps,
                                 "chunks": len(chunks), "pages": len(pages)}
             state.save()
             rep.indexed += 1
-            log.info("indexé %s (%d pages, %d morceaux)", f.path, len(pages), len(chunks))
+            rep.by_kind[kind] += 1
+            log.info("indexé %s (%d unités, %d morceaux)", f.path, len(pages), len(chunks))
+        except DeadlineReached:
+            rep.stopped_by_deadline = True
+            break
         except Exception as e:  # un fichier en erreur ne bloque pas les autres
             log.exception("échec sur %s", f.path)
             rep.errors.append(f"{f.path}: {e}")

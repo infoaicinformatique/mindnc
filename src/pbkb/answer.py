@@ -16,7 +16,8 @@ Règles impératives :
 3. Si les extraits ne permettent pas de répondre, dis-le clairement : « Je ne trouve pas cette information dans les documents auxquels vous avez accès. »
 4. Si deux extraits se contredisent (adresse IP, emplacement, référence, cote…), ne choisis pas : écris « ⚠️ Contradiction » et donne chaque version avec sa source.
 5. Ne fais aucun calcul de tête. Donne les valeurs relevées avec leurs sources ; si un calcul est demandé, indique qu'il doit être vérifié.
-6. Réponds en français, de façon brève et précise."""
+6. Les cotes issues d'un plan AutoCAD (« Cotes (valeurs du dessin) ») sont exactes ; les descriptions visuelles et les transcriptions peuvent contenir des erreurs : signale-le si ta réponse en dépend.
+7. Réponds en français, de façon brève et précise."""
 
 
 @dataclass
@@ -25,9 +26,14 @@ class Answer:
     sources: list[Hit]
 
 
+NOTE = {"ocr": " (OCR)", "vision": " (lu par le modèle de vision)", "transcript": " (transcription)"}
+CHECK = {"ocr": " (OCR — à vérifier)", "vision": " (lecture visuelle — à vérifier)",
+         "transcript": " (transcription — à vérifier)"}
+
+
 def format_context(hits: list[Hit]) -> str:
     return "\n\n".join(
-        f"[{i}] {h.name}, page {h.page}{' (OCR)' if h.method == 'ocr' else ''}\n{h.text}"
+        f"[{i}] {h.name}, {h.label}{NOTE.get(h.method, '')}\n{h.text}"
         for i, h in enumerate(hits, start=1)
     )
 
@@ -52,7 +58,7 @@ def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompa
     if cited:
         for n in cited:
             h = hits[n - 1]
-            lines.append(f"[{n}] {h.name}, p. {h.page}{' (OCR — à vérifier)' if h.method == 'ocr' else ''} — {h.link}")
+            lines.append(f"[{n}] {h.name}, {h.label}{CHECK.get(h.method, '')} — {h.link}")
     else:
         lines.append("_Aucune source citée par le modèle : réponse à considérer comme non vérifiée._")
     return Answer("\n".join(lines), used)

@@ -14,9 +14,15 @@ import pymupdf
 
 @dataclass
 class Page:
-    number: int  # 1-based
+    """Unité citable : page de PDF, présentation AutoCAD, passage de vidéo…"""
+    number: int  # 1-based, ordre dans le document
     text: str
-    method: str  # "native" | "ocr" | "skipped"
+    method: str  # "native" | "ocr" | "skipped" | "dxf" | "vision" | "transcript"
+    loc: str = ""  # libellé de citation (« p. 3 », « présentation A1 », « 02:15–03:10 ») ; vide = « p. N »
+
+    @property
+    def label(self) -> str:
+        return self.loc or f"p. {self.number}"
 
 
 def extract_pdf(data: bytes, ocr: Callable[[bytes], str] | None, min_native_chars: int = 40,

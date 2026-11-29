@@ -22,6 +22,11 @@ class Hit:
     page: int
     link: str
     method: str
+    loc: str = ""
+
+    @property
+    def label(self) -> str:
+        return self.loc or f"p. {self.page}"
 
 
 class Store:
@@ -53,13 +58,14 @@ class Store:
             self.c.set_payload(self.col, payload={"groups": groups}, points=self._file_filter(file_id))
 
     def upsert(self, file_id: str, base_payload: dict, chunks: list[tuple[int, int, str]],
-               vectors: list[list[float]], methods: dict[int, str]) -> None:
+               vectors: list[list[float]], meta: dict[int, tuple[str, str]]) -> None:
+        """`meta` : numéro d'unité → (méthode d'extraction, libellé de citation)."""
         points = [
             qm.PointStruct(
                 id=str(uuid.uuid5(NS, f"{file_id}:{page}:{idx}")),
                 vector=vec,
                 payload={**base_payload, "page": page, "chunk": idx, "text": text,
-                         "method": methods.get(page, "native")},
+                         "method": meta.get(page, ("native", ""))[0], "loc": meta.get(page, ("", ""))[1]},
             )
             for (page, idx, text), vec in zip(chunks, vectors, strict=True)
         ]
@@ -78,6 +84,7 @@ class Store:
         ).points
         return [
             Hit(score=p.score, text=p.payload["text"], path=p.payload["path"], name=p.payload["name"],
-                page=p.payload["page"], link=p.payload.get("link", ""), method=p.payload.get("method", ""))
+                page=p.payload["page"], link=p.payload.get("link", ""), method=p.payload.get("method", ""),
+                loc=p.payload.get("loc", ""))
             for p in res
         ]
