@@ -56,3 +56,20 @@ def test_brain():
     assert b.reply(msg("hauteur ?", sender="@x:evil.org", direct=True)) == REFUSED
     assert b.reply(msg("x", sender=BOT, direct=True)) is None
     assert b.reply(msg("hauteur ?", sender="@inconnu:pbcannes.org", direct=True)) == ERROR  # groupes KO
+
+
+def test_resolver_synapse_mapping(tmp_path):
+    """Correspondance relevée dans Synapse (sub OIDC = GUID Nextcloud), exceptions manuelles prioritaires."""
+    manual = tmp_path / "matrix_users.yaml"
+    manual.write_text('"@a.b:pbcannes.org": manuel\n')
+    synced = tmp_path / "matrix_users.synapse.yaml"
+    synced.write_text('{"@jean.dupont:pbcannes.org": "3F2504E0-4F89-11D3-9A0C-0305E82C3301", '
+                      '"@a.b:pbcannes.org": "GUID-AB"}\n')
+    r = UserResolver("pbcannes.org", str(manual))
+    assert r.uid("@jean.dupont:pbcannes.org") == "3F2504E0-4F89-11D3-9A0C-0305E82C3301"
+    assert r.uid("@a.b:pbcannes.org") == "manuel"
+    assert r.uid("@autre:pbcannes.org") == "autre"  # pas de correspondance : partie locale
+    synced.write_text('{"@autre:pbcannes.org": "GUID-AUTRE"}\n')
+    import os
+    os.utime(synced, (1, 1))  # nouvelle date : rechargé sans redémarrage
+    assert r.uid("@autre:pbcannes.org") == "GUID-AUTRE"

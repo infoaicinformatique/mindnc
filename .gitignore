@@ -8,3 +8,4 @@ data/
 .pytest_cache/
 *.egg-info/
 config/matrix_users.yaml
+config/matrix_users.synapse.yaml
