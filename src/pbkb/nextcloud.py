@@ -42,11 +42,11 @@ class NextcloudClient:
         self.base = settings.nextcloud_url.rstrip("/")
         self.dav_root = f"/remote.php/dav/files/{quote(settings.nextcloud_user)}"
         self.http = client or httpx.Client(
-            auth=(settings.nextcloud_user, settings.nextcloud_app_password),
+            auth=(settings.nextcloud_login or settings.nextcloud_user, settings.nextcloud_app_password),
             verify=settings.verify_tls,
             timeout=60,
         )
-        admin_user = settings.nextcloud_admin_user or settings.nextcloud_user
+        admin_user = settings.nextcloud_admin_user or settings.nextcloud_login or settings.nextcloud_user
         admin_pw = settings.nextcloud_admin_app_password or settings.nextcloud_app_password
         self._admin_auth = (admin_user, admin_pw)
         self._group_cache: dict[str, tuple[float, list[str]]] = {}
