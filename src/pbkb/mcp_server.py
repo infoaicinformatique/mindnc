@@ -73,12 +73,15 @@ def build_mcp(services: Services | None = None) -> MCPServer:
     @mcp.tool()
     def search_documents(query: str, limit: int = 8) -> list[dict]:
         """Recherche sémantique dans la base de connaissances. Renvoie des extraits avec
-        document, page, lien Nextcloud et score. Limité aux documents autorisés pour ce client."""
+        document, page, lien Nextcloud et score. Limité aux documents autorisés pour ce client.
+        Les mots de passe, codes et clés sont masqués : consulter le document source."""
+        from .claude import redact
+
         groups = svc.acl().effective(_caller_groups())
         vec = svc.embedder.embed([query])[0]
         return [
             {"document": h.name, "path": h.path, "page": h.page, "link": h.link,
-             "ocr": h.method == "ocr", "score": round(h.score, 4), "text": h.text}
+             "ocr": h.method == "ocr", "score": round(h.score, 4), "text": redact(h.text)[0]}
             for h in svc.store.search(vec, groups, max(1, min(limit, 30)))
         ]
 

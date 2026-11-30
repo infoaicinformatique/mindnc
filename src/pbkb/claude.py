@@ -32,7 +32,8 @@ SECRET_PATTERNS = [
                r"coffre|digicode)|digicode|code pin|pin|cl[eé] (?:wifi|wpa|wep|api|de licence)|wpa2?(?:-psk)?|"
                r"secret|token|jeton|identifiants?)\b"
                # jusqu'à 3 mots de précision avant « : » (« mot de passe GTB : xxx »), sinon la valeur suit
-               r"((?:\s+[^\s:=]+){0,3}\s*[:=]\s*|\s*)(\S+)"),
+               # ou un mot de liaison (« le mot de passe est xxx », « le code PIN vaut xxx »)
+               r"((?:\s+[^\s:=]+){0,3}\s*[:=]\s*|\s+(?:est|sont|vaut|valent|c['’]est|=)\s+|\s*)(\S+)"),
     re.compile(r"\b(?:sk|pk|ghp|xox[bp]|AKIA)[-_A-Za-z0-9]{16,}\b"),  # clés d'API connues
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
 ]

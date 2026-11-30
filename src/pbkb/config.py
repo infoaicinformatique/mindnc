@@ -103,6 +103,8 @@ class Settings(BaseSettings):
     claude_excluded_groups: str = "kb-securite"
     # Résumé du matin
     summary_dir: str = "data/resumes"
+    # Salon Matrix de supervision où le bot signale ses erreurs (vide = journal seulement)
+    alert_room: str = ""
     summary_room: str = ""  # salon Matrix (ex. !abc:matrix.pbcannes.org ou #base-connaissances:matrix.pbcannes.org)
     summary_groups: str = ""  # ne montrer que les documents de ces groupes (vide = tout)
     summary_nextcloud_dir: str = ""  # dépôt du résumé dans Nextcloud (ex. /Base de connaissances/_Cerveau/_Résumés)
