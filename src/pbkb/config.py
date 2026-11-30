@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     nextcloud_url: str = "https://cloud.example.com"
     # Compte de service en lecture seule sur les dossiers indexés (mot de passe d'application).
     nextcloud_user: str = "svc-hermes"
+    # Login du compte de service, s'il diffère de son identifiant interne (comptes LDAP/AD :
+    # l'identifiant interne est souvent l'objectGUID, alors que le mot de passe d'application
+    # est rattaché au login). Vide = nextcloud_user.
+    nextcloud_login: str = ""
     nextcloud_app_password: str = ""
     # Dossiers à indexer, relatifs à la racine du compte de service, séparés par des virgules.
     nextcloud_roots: str = "/Base de connaissances"

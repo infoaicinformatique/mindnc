@@ -135,3 +135,20 @@ def test_nextcloud_webdav_walk_and_groups():
         ("/KB/Plans salle/bé.pdf", "12", "x2"), ("/KB/a.pdf", "11", "x1")]
     assert nc.user_groups("ada") == ["kb-tous", "technique"]
     assert nc.link("12") == "https://cloud.test/f/12"
+
+
+@respx.mock
+def test_nextcloud_login_distinct_from_internal_id():
+    """Compte AD : connexion avec le login, chemins WebDAV avec l'identifiant interne (GUID)."""
+    import base64
+
+    s = Settings(nextcloud_url="https://cloud.test", nextcloud_user="43E7-GUID",
+                 nextcloud_login="svc-hermes", nextcloud_app_password="pw")
+    route = respx.route(method="PROPFIND", url="https://cloud.test/remote.php/dav/files/43E7-GUID/KB").mock(
+        return_value=httpx.Response(207, text='<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>'))
+    nc = NextcloudClient(s)
+    list(nc.walk("/KB"))
+    assert route.called
+    expected = "Basic " + base64.b64encode(b"svc-hermes:pw").decode()
+    assert route.calls.last.request.headers["Authorization"] == expected
+    assert nc._admin_auth == ("svc-hermes", "pw")
