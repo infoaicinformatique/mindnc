@@ -92,9 +92,21 @@ class Services:
     def groups_for_user(self, uid: str) -> list[str]:
         return self.acl().effective(self.nc.user_groups(uid))
 
-    def ask(self, question: str, groups: list[str], uid: str | None = None, notify=None) -> Answer:
+    def ask(self, question: str, groups: list[str], uid: str | None = None, notify=None,
+            user_context: str = "") -> Answer:
         return answer(question, groups, self.store, self.embedder, self.llm, self.s.top_k,
-                      facts=self.facts, claude=self.claude, uid=uid, notify=notify)
+                      facts=self.facts, claude=self.claude, uid=uid, notify=notify, user_context=user_context)
+
+    @cached_property
+    def memory(self):
+        """Mémoire par utilisateur (None si désactivée)."""
+        if not self.s.memory_enabled:
+            return None
+        from .memory import MemoryService
+
+        return MemoryService(self.nc, self.s.memory_dir, chat=lambda m: self.llm.chat(m, max_tokens=800),
+                             ttl_minutes=self.s.memory_ttl_minutes, groups=self.s._list(self.s.memory_groups),
+                             editable=self.s.memory_editable)
 
 
 _services: Services | None = None
