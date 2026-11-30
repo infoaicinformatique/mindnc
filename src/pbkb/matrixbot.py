@@ -29,7 +29,8 @@ HELP = ("Bonjour, je suis Hermès, l'assistant technique du Palm Beach. Posez-mo
         "les plans, les équipements ou la documentation ; je réponds uniquement avec les documents "
         "auxquels vous avez accès, en citant mes sources.\n\nDans un salon, mentionnez-moi ; "
         "en message privé, écrivez simplement votre question.\n\n"
-        "« État de l'index » : nombre de documents que vous pouvez interroger, et indexation en cours ou terminée.")
+        "« État de l'index » : nombre de documents que vous pouvez interroger, et indexation en cours ou terminée.\n"
+        "« Résume la base » ou « que contient le dossier … ? » : aperçu des thèmes couverts, d'après les titres.")
 HELP_MEMORY = ("\n\nMémoire : « retiens que… » pour me confier une préférence ou votre périmètre, "
                "« ma mémoire » pour la relire, « oublie… » ou « oublie tout » pour l'effacer, "
                "« nouveau sujet » pour changer de conversation. Votre note n'est partagée qu'avec vous "

@@ -46,6 +46,17 @@ class Settings(BaseSettings):
     llm_base_url: str = "http://rtx4500:8000/v1"
     llm_api_key: str = "local"
     llm_model: str = "Qwen/Qwen3-30B-A3B-Instruct-2507"
+    llm_max_tokens: int = 4096  # budget de la réponse (réflexion comprise pour les modèles qui réfléchissent)
+    llm_no_think: bool = False  # true : désactive la réflexion des modèles Qwen3 (« /no_think »), plus rapide
+    llm_timeout: int = 300
+    # Paramètres supplémentaires envoyés au serveur de modèles, en JSON (ex. {"reasoning_effort": "low"})
+    llm_extra_json: str = ""
+
+    @property
+    def llm_extra(self) -> dict:
+        import json
+
+        return json.loads(self.llm_extra_json) if self.llm_extra_json.strip() else {}
     embed_base_url: str = "http://rtx4500:8001/v1"
     embed_api_key: str = "local"
     embed_model: str = "Qwen/Qwen3-Embedding-4B"
