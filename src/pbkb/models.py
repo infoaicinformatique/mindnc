@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import base64
+import logging
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 
 class OpenAICompat:
@@ -22,6 +25,8 @@ class OpenAICompat:
             json={"model": self.model, "messages": messages,
                   "temperature": temperature, "max_tokens": max_tokens},
         )
+        if r.is_error:  # le message du serveur (contexte dépassé, modèle absent…) dans le journal
+            log.error("LLM %s : HTTP %s — %s", self.model, r.status_code, r.text[:500])
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"] or ""
 

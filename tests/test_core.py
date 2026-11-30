@@ -126,8 +126,10 @@ def test_nextcloud_webdav_walk_and_groups():
         ("/KB/", True, "", ""), ("/KB/Plans%20salle/", True, "", ""), ("/KB/a.pdf", False, "x1", "11")]))
     respx.route(method="PROPFIND", url=f"{base}/KB/Plans%20salle").mock(return_value=ms([
         ("/KB/Plans%20salle/", True, "", ""), ("/KB/Plans%20salle/b%C3%A9.pdf", False, "x2", "12")]))
-    respx.get("https://cloud.test/ocs/v1.php/cloud/users/ada/groups").mock(return_value=httpx.Response(
-        200, json={"ocs": {"meta": {"statuscode": 100}, "data": {"groups": ["kb-tous", "technique"]}}}))
+    # La fiche du compte liste tous les groupes, même ceux que le compte de service n'administre pas
+    respx.get("https://cloud.test/ocs/v1.php/cloud/users/ada").mock(return_value=httpx.Response(
+        200, json={"ocs": {"meta": {"statuscode": 100},
+                           "data": {"id": "ada", "groups": ["kb-tous", "technique"]}}}))
 
     nc = NextcloudClient(s)
     files = sorted(nc.walk("/KB"), key=lambda f: f.path)
@@ -152,3 +154,18 @@ def test_nextcloud_login_distinct_from_internal_id():
     expected = "Basic " + base64.b64encode(b"svc-hermes:pw").decode()
     assert route.calls.last.request.headers["Authorization"] == expected
     assert nc._admin_auth == ("svc-hermes", "pw")
+
+
+def test_llm_error_message_is_logged(caplog):
+    """Un refus du serveur de modèles (ex. contexte dépassé) apparaît en clair dans le journal."""
+    import pytest
+    from pbkb.models import OpenAICompat
+
+    msg = "request (12053 tokens) exceeds the available context size (8192 tokens)"
+    with respx.mock:
+        respx.post("http://llm.test/v1/chat/completions").mock(
+            return_value=httpx.Response(400, json={"error": msg}))
+        llm = OpenAICompat("http://llm.test/v1", "k", "qwen")
+        with caplog.at_level("ERROR"), pytest.raises(httpx.HTTPStatusError):
+            llm.chat([{"role": "user", "content": "x"}])
+    assert "HTTP 400" in caplog.text and "exceeds the available context size" in caplog.text

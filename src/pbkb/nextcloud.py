@@ -138,8 +138,11 @@ class NextcloudClient:
         hit = self._group_cache.get(uid)
         if hit and now - hit[0] < ttl:
             return hit[1]
+        # La fiche du compte (/cloud/users/{uid}) liste tous les groupes de l'utilisateur.
+        # /cloud/users/{uid}/groups ne montre à un sous-admin que les groupes qu'il administre :
+        # le compte de service n'aurait alors à administrer que le groupe de tous les utilisateurs.
         r = self.http.get(
-            f"{self.base}/ocs/v1.php/cloud/users/{quote(uid)}/groups",
+            f"{self.base}/ocs/v1.php/cloud/users/{quote(uid)}",
             params={"format": "json"},
             headers={"OCS-APIRequest": "true", "Accept": "application/json"},
             auth=self._admin_auth,
@@ -148,6 +151,6 @@ class NextcloudClient:
         data = r.json()["ocs"]
         if data["meta"].get("statuscode") not in (100, 200):
             raise RuntimeError(f"OCS: {data['meta']}")
-        groups = list(data["data"].get("groups", []))
+        groups = list((data["data"] or {}).get("groups") or [])
         self._group_cache[uid] = (now, groups)
         return groups
