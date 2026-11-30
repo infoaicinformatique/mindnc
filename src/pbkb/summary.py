@@ -20,8 +20,12 @@ def _visible(groups_json: str, allowed: set[str] | None) -> bool:
 def build_summary(facts: FactStore, ingest_summary: str, resolved: int, allowed_groups: set[str] | None = None,
                   today: dt.date | None = None, max_items: int = 30) -> str:
     today = today or dt.date.today()
-    new = [c for c in facts.contradictions(unreported_only=True) if _visible(c["groups"], allowed_groups)]
-    still = [c for c in facts.contradictions() if c["reported"] and _visible(c["groups"], allowed_groups)]
+    # Contradictions recalculées sur les seules sources visibles (le champ « groups » est une union).
+    def visible(rows):
+        return [v for v in (facts.visible_contradiction(c, allowed_groups) for c in rows) if v is not None]
+
+    new = visible(facts.contradictions(unreported_only=True))
+    still = [c for c in visible(facts.contradictions()) if c["reported"]]
     disagreements = [r for r in facts.disagreements() if _visible(r["groups"], allowed_groups)]
     lines = [f"# Résumé du matin — {today.strftime('%d/%m/%Y')}", "", f"**Indexation de la nuit** : {ingest_summary}.", ""]
     if new:

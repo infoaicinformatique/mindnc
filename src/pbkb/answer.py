@@ -78,8 +78,12 @@ def retrieve(question: str, groups: list[str], store: Store, embedder: OpenAICom
     return (fiches + rest)[: k + len(fiches)]
 
 
-def status_block(hits: list[Hit], facts: FactStore | None, max_lines: int = 25) -> str:
-    """Statut des valeurs des documents retrouvés : confirmées, en désaccord, contradictions connues."""
+def status_block(hits: list[Hit], facts: FactStore | None, max_lines: int = 25,
+                 groups: list[str] | None = None) -> str:
+    """Statut des valeurs des documents retrouvés : confirmées, en désaccord, contradictions connues.
+
+    Les contradictions sont limitées aux sources visibles par ces groupes (celles de l'utilisateur).
+    """
     if facts is None or not hits:
         return ""
     numbers = {}
@@ -95,7 +99,7 @@ def status_block(hits: list[Hit], facts: FactStore | None, max_lines: int = 25) 
         lines.append(f"- {r['entity']} — {r['attribute']} = {r['value']} [{n}] : {r['status']}"
                      f" (lectures : {r['readers']}){extra}")
     keys = {(r["ekey"], r["akey"]) for r in rows}
-    for c in facts.contradictions_for(keys):
+    for c in facts.contradictions_for(keys, groups):
         detail = json.loads(c["detail"])
         versions = " / ".join(f"{d['valeur']}{' (fiche)' if d['officielle'] else ''} ({'; '.join(d['sources'])})"
                               for d in detail)
@@ -130,7 +134,7 @@ def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompa
         return Answer("Je ne trouve pas cette information dans les documents auxquels vous avez accès.", [])
 
     def prompt_for(hs: list[Hit]) -> str:
-        status = status_block(hs, facts)
+        status = status_block(hs, facts, groups=groups)
         return (f"Extraits :\n\n{format_context(hs)}\n\n" + (f"{status}\n\n" if status else "")
                 + f"Question : {question}")
 

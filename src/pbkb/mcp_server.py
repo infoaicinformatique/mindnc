@@ -97,8 +97,9 @@ def build_mcp(services: Services | None = None) -> MCPServer:
         if svc.facts is None:
             return []
         allowed = set(svc.acl().effective(_caller_groups()))
+        visible = (svc.facts.visible_contradiction(c, allowed) for c in svc.facts.contradictions())
         return [{"equipement": c["entity"], "attribut": c["attribute"],
                  "type": c["kind"], "depuis": c["first_seen"][:10], "versions": _json.loads(c["detail"])}
-                for c in svc.facts.contradictions() if set(_json.loads(c["groups"] or "[]")) & allowed]
+                for c in visible if c is not None]
 
     return mcp

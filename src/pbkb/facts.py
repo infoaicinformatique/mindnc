@@ -335,6 +335,41 @@ class FactStore:
         with self.db:
             self.db.execute("UPDATE contradictions SET reported = 1")
 
-    def contradictions_for(self, keys: Iterable[tuple[str, str]]) -> list[sqlite3.Row]:
+    def contradictions_for(self, keys: Iterable[tuple[str, str]],
+                           groups: Iterable[str] | None = None) -> list[dict]:
+        """Contradictions ouvertes sur ces valeurs, limitées aux sources visibles par ces groupes."""
         ks = set(keys)
-        return [r for r in self.contradictions() if (r["ekey"], r["akey"]) in ks]
+        rows = [r for r in self.contradictions() if (r["ekey"], r["akey"]) in ks]
+        out = []
+        for r in rows:
+            v = self.visible_contradiction(r, groups)
+            if v is not None:
+                out.append(v)
+        return out
+
+    def visible_contradiction(self, c: sqlite3.Row, groups: Iterable[str] | None) -> dict | None:
+        """La contradiction telle que la voient ces groupes (None = sans restriction).
+
+        Le champ « groups » d'une contradiction est l'union des groupes de ses sources : il ne
+        suffit pas pour décider de l'afficher. On la recalcule à partir des seules valeurs des
+        documents visibles, sans rien révéler des autres (ni valeur, ni nom, ni leur existence).
+        Renvoie None si, vue ainsi, il n'y a plus de contradiction.
+        """
+        out = dict(c)
+        if groups is None:
+            return out
+        allowed = set(groups)
+        rows = [r for r in self.db.execute(
+            "SELECT * FROM facts WHERE ekey = ? AND akey = ? AND status != 'désaccord'", (c["ekey"], c["akey"]))
+            if set(json.loads(r["groups"] or "[]")) & allowed]
+        if len({r["vkey"] for r in rows}) < 2 or len({r["file_id"] for r in rows}) < 2:
+            return None
+        by_value = defaultdict(list)
+        for r in rows:
+            by_value[r["vkey"]].append(r)
+        detail = [{"valeur": v[0]["value"], "officielle": any(x["official"] for x in v),
+                   "sources": sorted({f"{x['name']}, {x['loc']}" for x in v})} for v in by_value.values()]
+        out["detail"] = json.dumps(detail, ensure_ascii=False)
+        out["kind"] = "écart avec la fiche" if any(r["official"] for r in rows) else "contradiction"
+        out["groups"] = json.dumps(sorted({g for r in rows for g in json.loads(r["groups"] or "[]")}))
+        return out
