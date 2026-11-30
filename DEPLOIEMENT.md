@@ -76,6 +76,17 @@ Le script :
    ```
 5. **Sauvegardes** : ajouter `/opt/mindnc/.env`, `config/` et **`data/app/`** à la sauvegarde. `data/app/` contient les clés de chiffrement du bot et le fichier `facts.db` ; l'index Qdrant peut toujours être reconstruit.
 
+## Comptes AD : correspondance Matrix → Nextcloud
+
+Avec un annuaire AD, l'identifiant interne Nextcloud est l'objectGUID (`occ ldap:search`), alors que les comptes Matrix créés par la connexion Nextcloud s'appellent `@prenom.nom`. Deux réglages :
+
+- **Compte de service** : `PBKB_NEXTCLOUD_USER` = son GUID, `PBKB_NEXTCLOUD_LOGIN` = son login (ex. `svc-mindnc`), auquel le mot de passe d'application est rattaché.
+- **Utilisateurs** : Synapse conserve le « sub » OIDC de chaque compte, c'est-à-dire ce GUID. `deploy/sync-matrix-users.sh` le relève (lecture seule) dans `config/matrix_users.synapse.yaml`, que le bot relit sans redémarrage. À lancer sur la machine de la base Synapse, en cron :
+  ```bash
+  echo '*/15 * * * * root SYNAPSE_DB_CONTAINER=pbcan-chat-postgres-1 /opt/mindnc/deploy/sync-matrix-users.sh >/dev/null' | sudo tee /etc/cron.d/mindnc-matrix-users
+  ```
+  Les entrées de `config/matrix_users.yaml` restent prioritaires.
+
 ## Mise à jour
 
 ```bash
