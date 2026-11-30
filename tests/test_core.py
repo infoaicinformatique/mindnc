@@ -59,7 +59,7 @@ def test_ingest_incremental_acl_and_delete(store, acl, tmp_path):
     nc = FakeNextcloud({
         "/KB/Plans/croisette.pdf": ("e1", make_pdf(["Salon Croisette hauteur sous plafond 4,20 m"])),
         "/KB/Sécurité/alarme.pdf": ("e1", make_pdf(["Code de la centrale alarme zone cuisine"])),
-        "/KB/notes.txt": ("e1", b"ignored"),
+        "/KB/photo.jpg": ("e1", b"ignored"),
     })
     r = _ingest(nc, store, acl, tmp_path)
     assert (r.seen, r.indexed, r.errors) == (2, 2, [])

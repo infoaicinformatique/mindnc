@@ -16,6 +16,7 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
 - **Serveur MCP** (`/mcp/`) pour **Hermes Agent** et les autres agents, avec un jeton par client et des droits par jeton.
 
 **Contenu de la phase 2**
+- **Documents bureautiques** : Word `.docx` (une unité par partie, délimitée par les titres, tableaux et en-têtes compris), anciens `.doc` (via `antiword`, inclus dans l'image), Excel `.xlsx`/`.xlsm` (une unité par feuille visible, valeurs calculées) et texte `.txt`/`.csv`/`.log` (UTF-8 ou Windows-1252). Lecture directe, sans modèle.
 - **Plans AutoCAD (DWG, DXF)** : le DWG est converti en DXF (LibreDWG, inclus dans l'image, ou ODA File Converter). Le DXF fournit sans modèle les valeurs exactes :
   - textes par calque ;
   - **cotes avec leur valeur mesurée** (et la valeur réelle quand le texte de cote est forcé) ;
