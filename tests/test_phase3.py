@@ -300,3 +300,29 @@ def test_claude_escalation_flow(tmp_path, store, acl):
     # 5) sans Claude configuré, le jeton d'escalade n'apparaît jamais
     a = answer("Puissance ?", groups, store, FakeEmbedder(), LLM("[[COMPLEXE]]"))
     assert "[[COMPLEXE]]" not in a.text
+
+
+def test_contradictions_limited_to_visible_sources(tmp_path):
+    """Une contradiction entre un document public et un document restreint ne révèle rien du second."""
+    from pbkb.answer import status_block
+    from pbkb.facts import Voted
+
+    facts = FactStore(tmp_path / "facts.db")
+    v = lambda val: Voted("Salon Croisette", "HSP", val, "confirmée", ["texte"], [])  # noqa: E731
+    facts.replace_file("f1", "/KB/Plans/a.pdf", "a.pdf", ["kb-tous", "__admin__"], [("p. 1", v("4,20"))])
+    facts.replace_file("f2", "/KB/Plans/b.pdf", "b.pdf", ["kb-tous", "__admin__"], [("p. 1", v("4,20"))])
+    facts.replace_file("f3", "/KB/Sécurité/s.pdf", "secret.pdf", ["kb-securite", "__admin__"], [("p. 2", v("3,10"))])
+    facts.refresh_contradictions()
+    c = facts.contradictions()[0]
+    assert facts.visible_contradiction(c, None) is not None  # sans restriction (admin du résumé)
+    assert facts.visible_contradiction(c, {"kb-tous"}) is None  # vue publique : plus de contradiction
+    both = facts.visible_contradiction(c, {"kb-tous", "kb-securite"})
+    assert both is not None and "secret.pdf" in both["detail"]
+
+    hits = [Hit(1, "HSP 4,20", "/KB/Plans/a.pdf", "a.pdf", 1, "p. 1", "native", file_id="f1", groups=["kb-tous"])]
+    public = status_block(hits, facts, groups=["kb-tous"])
+    assert "3,10" not in public and "secret.pdf" not in public
+    assert "secret.pdf" in status_block(hits, facts, groups=["kb-tous", "kb-securite"])
+
+    assert "secret.pdf" not in build_summary(facts, "x", 0, allowed_groups={"kb-tous"})
+    assert "secret.pdf" in build_summary(facts, "x", 0)

@@ -1,4 +1,7 @@
 # Exceptions de correspondance compte Matrix → identifiant Nextcloud (copier en config/matrix_users.yaml).
+# Avec un annuaire AD, l'identifiant Nextcloud est l'objectGUID : la correspondance est relevée
+# automatiquement dans Synapse par deploy/sync-matrix-users.sh (config/matrix_users.synapse.yaml).
+# Les entrées de ce fichier-ci restent prioritaires.
 # Par défaut, @jdupont:matrix.pbcannes.org est l'utilisateur Nextcloud « jdupont » (comptes créés via
 # la connexion Nextcloud/OIDC). Ne lister ici que les cas qui diffèrent.
 # "@j.dupont:matrix.pbcannes.org": JDupont
