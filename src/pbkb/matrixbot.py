@@ -29,6 +29,10 @@ HELP = ("Bonjour, je suis Hermès, l'assistant technique du Palm Beach. Posez-mo
         "les plans, les équipements ou la documentation ; je réponds uniquement avec les documents "
         "auxquels vous avez accès, en citant mes sources.\n\nDans un salon, mentionnez-moi ; "
         "en message privé, écrivez simplement votre question.")
+HELP_MEMORY = ("\n\nMémoire : « retiens que… » pour me confier une préférence ou votre périmètre, "
+               "« ma mémoire » pour la relire, « oublie… » ou « oublie tout » pour l'effacer, "
+               "« nouveau sujet » pour changer de conversation. Votre note n'est partagée qu'avec vous "
+               "dans Nextcloud, et ne contient jamais d'extrait de document.")
 REFUSED = "Désolé, je ne réponds qu'aux comptes du Palm Beach."
 ERROR = "Une erreur technique m'empêche de répondre pour le moment. AIC Informatique a été prévenu."
 UNDECRYPTABLE = ("Je n'arrive pas à déchiffrer votre message. Fermez et rouvrez la conversation, "
@@ -127,9 +131,9 @@ class Brain:
 
     def __init__(self, bot_id: str, bot_names: list[str], resolver: UserResolver,
                  groups_for_user: Callable[[str], list[str]],
-                 ask: Callable[[str, list[str], str, Callable[[str], None] | None], str]):
+                 ask: Callable[..., str], memory=None):
         self.bot_id, self.bot_names, self.resolver = bot_id, bot_names, resolver
-        self.groups_for_user, self.ask = groups_for_user, ask
+        self.groups_for_user, self.ask, self.memory = groups_for_user, ask, memory
 
     def reply(self, msg: Incoming, notify: Callable[[str], None] | None = None) -> str | None:
         if msg.sender == self.bot_id:
@@ -141,14 +145,39 @@ class Brain:
         if uid is None:
             return REFUSED
         if not question or question.lower() in {"aide", "help", "?", "bonjour"}:
-            return HELP
+            try:
+                with_memory = self.memory is not None and self.memory.enabled_for(self.groups_for_user(uid))
+            except Exception:
+                with_memory = False
+            return HELP + (HELP_MEMORY if with_memory else "")
         try:
             groups = self.groups_for_user(uid)
             log.info("question de %s (%s, groupes %s)", msg.sender, uid, groups)
-            return self.ask(question, groups, uid, notify)
+            mem = self.memory if self.memory is not None and groups and self.memory.enabled_for(groups) else None
+            if mem is None:
+                return self.ask(question, groups, uid, notify)
+            done = self._memory(lambda: mem.command(msg.sender, uid, question))
+            if done:
+                return done
+            standalone, context = self._memory(lambda: mem.prepare(msg.sender, uid, msg.room_id, groups, question),
+                                               (question, ""))
+            text = self.ask(standalone, groups, uid, notify, user_context=context)
+            self._memory(lambda: mem.record(msg.sender, uid, msg.room_id, groups, standalone))
+            if standalone != question:
+                text = f"_Compris : « {standalone} »_\n\n{text}"
+            return text
         except Exception:
             log.exception("échec de la réponse à %s", msg.event_id)
             return ERROR
+
+    @staticmethod
+    def _memory(fn, default=None):
+        """La mémoire ne doit jamais empêcher de répondre."""
+        try:
+            return fn()
+        except Exception:
+            log.exception("mémoire indisponible")
+            return default
 
 
 # ------------------------------------------------------------------------- client matrix-nio
@@ -294,7 +323,8 @@ def run_bot(services) -> None:
     resolver = UserResolver(s.matrix_server_name, s.matrix_user_map_file)
     brain = Brain(s.matrix_user_id, [n.strip() for n in s.matrix_bot_names.split(",") if n.strip()],
                   resolver, services.groups_for_user,
-                  lambda q, g, uid, notify: services.ask(q, g, uid, notify).text)
+                  lambda q, g, uid, notify, user_context="": services.ask(q, g, uid, notify, user_context).text,
+                  memory=services.memory)
     bot = MatrixBot(s.matrix_homeserver, s.matrix_user_id, s.matrix_password, s.matrix_store_path,
                     brain, allowed_inviter_server=s.matrix_server_name, access_token=s.matrix_access_token,
                     summary_room=s.summary_room, summary_dir=s.summary_dir)

@@ -87,6 +87,17 @@ Avec un annuaire AD, l'identifiant interne Nextcloud est l'objectGUID (`occ ldap
   ```
   Les entrées de `config/matrix_users.yaml` restent prioritaires.
 
+## Mémoire par utilisateur (optionnelle)
+
+`PBKB_MEMORY_ENABLED=true` donne à Hermès une mémoire **par personne** :
+
+- **« À retenir »** contient uniquement ce que la personne demande (« Hermès, retiens que je gère le site Croisette »). Les commandes sont « ma mémoire », « oublie … », « oublie tout » et « nouveau sujet ».
+- **« Conversation en cours »** contient ses dernières questions, qui permettent de comprendre « et pour le Riviera ? ». Elle est oubliée après `PBKB_MEMORY_TTL_MINUTES`, et elle est propre à un salon. Elle est effacée si les groupes de la personne changent.
+
+Chaque note est un fichier Markdown, `PBKB_MEMORY_DIR/<prenom.nom>.md`, dans l'espace du compte de service. Il n'est partagé (modifiable par défaut) qu'avec la personne, lisible dans Nextcloud ou dans Obsidian. Le bot choisit la note d'après le compte Matrix, et ignore une note dont l'`uid` n'est pas celui de la personne. **La note ne contient jamais de réponse ni d'extrait de document** : elle sert à reformuler la question, et la réponse reste construite à partir des seuls documents autorisés. Les préférences ne sont jamais transmises à Claude. `PBKB_MEMORY_GROUPS` limite la mémoire à certains groupes.
+
+À savoir (RGPD) : le compte de service et les administrateurs Nextcloud peuvent lire ces notes. Il faut en informer les utilisateurs.
+
 ## Mise à jour
 
 ```bash

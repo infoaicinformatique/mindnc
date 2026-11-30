@@ -96,6 +96,14 @@ class Settings(BaseSettings):
     summary_groups: str = ""  # ne montrer que les documents de ces groupes (vide = tout)
     summary_nextcloud_dir: str = ""  # dépôt du résumé dans Nextcloud (ex. /Base de connaissances/_Cerveau/_Résumés)
 
+    # Mémoire par utilisateur : une note Markdown par personne dans l'espace du compte de service,
+    # partagée avec elle seule (lisible dans Nextcloud ou Obsidian). Jamais d'extrait de document.
+    memory_enabled: bool = False
+    memory_dir: str = "/Mémoires Hermès"
+    memory_groups: str = ""  # groupes qui en bénéficient (vide = tout le monde)
+    memory_ttl_minutes: int = 30  # « conversation en cours » oubliée après ce délai d'inactivité
+    memory_editable: bool = True  # la personne peut modifier sa note
+
     @staticmethod
     def _list(v: str) -> list[str]:
         return [x.strip() for x in v.split(",") if x.strip()]

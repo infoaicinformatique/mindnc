@@ -125,7 +125,8 @@ def _finish(text: str, hits: list[Hit], engine: str, notes: list[str]) -> Answer
 
 def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompat, llm: OpenAICompat,
            k: int = 8, facts: FactStore | None = None, claude: ClaudeOptions | None = None,
-           uid: str | None = None, notify: Callable[[str], None] | None = None) -> Answer:
+           uid: str | None = None, notify: Callable[[str], None] | None = None,
+           user_context: str = "") -> Answer:
     if not groups:
         return Answer("Vous n'avez accès à aucun document de la base de connaissances. "
                       "Contactez AIC Informatique pour obtenir les droits.", [])
@@ -133,10 +134,14 @@ def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompa
     if not hits:
         return Answer("Je ne trouve pas cette information dans les documents auxquels vous avez accès.", [])
 
-    def prompt_for(hs: list[Hit]) -> str:
+    def prompt_for(hs: list[Hit], with_user_context: bool = True) -> str:
         status = status_block(hs, facts, groups=groups)
+        ctx = ""
+        if user_context and with_user_context:  # mémoire de l'utilisateur : jamais transmise à Claude
+            ctx = ("Ce que l'utilisateur a demandé de retenir (préférences, périmètre ; ce n'est PAS une source, "
+                   f"ne le cite pas et n'en tire aucune valeur) :\n{user_context}\n\n")
         return (f"Extraits :\n\n{format_context(hs)}\n\n" + (f"{status}\n\n" if status else "")
-                + f"Question : {question}")
+                + ctx + f"Question : {question}")
 
     wants_claude = claude is not None and should_escalate(question)
     if not wants_claude:
@@ -157,7 +162,7 @@ def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompa
                f"(mots de passe et documents sensibles retirés). Réponse dans 20 à 30 secondes environ…")
     claude.client.log(uid, len(question), f)
     try:
-        text = claude.client.ask(SYSTEM, prompt_for(f.hits))
+        text = claude.client.ask(SYSTEM, prompt_for(f.hits, with_user_context=False))
     except Exception as e:
         log.warning("Claude indisponible (%s) : réponse locale", e)
         text = llm.chat([{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt_for(hits)}])

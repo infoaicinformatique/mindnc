@@ -128,6 +128,33 @@ class NextcloudClient:
         r = self.http.put(self._dav_url(path), content=data)
         r.raise_for_status()
 
+    def read_text(self, path: str) -> str | None:
+        """Contenu texte d'un fichier, ou None s'il n'existe pas."""
+        r = self.http.get(self._dav_url(path))
+        if r.status_code == 404:
+            return None
+        r.raise_for_status()
+        return r.content.decode("utf-8", errors="replace")
+
+    def mkdir(self, path: str) -> None:
+        """Crée un dossier dans l'espace du compte de service (sans erreur s'il existe déjà)."""
+        r = self.http.request("MKCOL", self._dav_url(path))
+        if r.status_code not in (201, 405):  # 405 : existe déjà
+            r.raise_for_status()
+
+    def share_with_user(self, path: str, uid: str, permissions: int = 1) -> None:
+        """Partage un fichier du compte de service avec un seul utilisateur (1 = lecture, 3 = lecture + modification)."""
+        r = self.http.post(
+            f"{self.base}/ocs/v2.php/apps/files_sharing/api/v1/shares",
+            params={"format": "json"},
+            data={"path": path, "shareType": 0, "shareWith": uid, "permissions": permissions},
+            headers={"OCS-APIRequest": "true", "Accept": "application/json"},
+        )
+        r.raise_for_status()
+        meta = r.json()["ocs"]["meta"]
+        if meta.get("statuscode") not in (100, 200):
+            raise RuntimeError(f"partage refusé : {meta}")
+
     def link(self, file_id: str) -> str:
         return f"{self.base}/f/{file_id}"
 
