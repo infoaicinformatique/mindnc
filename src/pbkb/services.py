@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -37,7 +38,9 @@ class Services:
 
     @cached_property
     def llm(self) -> OpenAICompat:
-        return OpenAICompat(self.s.llm_base_url, self.s.llm_api_key, self.s.llm_model)
+        return OpenAICompat(self.s.llm_base_url, self.s.llm_api_key, self.s.llm_model, timeout=self.s.llm_timeout,
+                            max_tokens=self.s.llm_max_tokens, no_think=self.s.llm_no_think,
+                            extra=self.s.llm_extra)
 
     @cached_property
     def vlm(self) -> OpenAICompat | None:
@@ -94,6 +97,19 @@ class Services:
 
     def ask(self, question: str, groups: list[str], uid: str | None = None, notify=None,
             user_context: str = "") -> Answer:
+        from .overview import is_overview, overview_answer
+
+        if groups and is_overview(question):  # « résume la base / le dossier X » : catalogue, pas extraits
+            hint = ""
+            try:
+                st = json.loads(open("data/ingest_status.json", encoding="utf-8").read())
+                if st.get("running"):
+                    hint = (f"Indexation en cours ({st.get('done', 0)} / {st.get('total', 0)} fichiers examinés) : "
+                            "l'aperçu s'enrichira au fil de l'indexation.")
+            except (OSError, ValueError):
+                pass
+            return Answer(overview_answer(question, groups, "data", self.s.roots, self.llm.chat, hint), [],
+                          engine="local")
         return answer(question, groups, self.store, self.embedder, self.llm, self.s.top_k,
                       facts=self.facts, claude=self.claude, uid=uid, notify=notify, user_context=user_context)
 

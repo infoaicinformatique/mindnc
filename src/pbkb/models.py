@@ -3,27 +3,70 @@
 from __future__ import annotations
 
 import base64
+import logging
+import re
 
 import httpx
 
+log = logging.getLogger("pbkb.models")
+
+THINK = re.compile(r"<think>.*?(</think>|$)", re.S)  # bloc de réflexion, fermé ou tronqué
+
+
+def strip_thinking(text: str) -> str:
+    return THINK.sub("", text or "").strip()
+
 
 class OpenAICompat:
+    """Client compatible OpenAI. Gère les modèles « qui réfléchissent » (Qwen3, DeepSeek-R1…) :
+    la réflexion est retirée de la réponse, et si elle a épuisé le budget de jetons sans
+    laisser de réponse, l'appel est refait une fois avec un budget doublé (et « /no_think »,
+    que certains modèles Qwen3 comprennent). `extra` ajoute des paramètres propres au serveur,
+    par exemple {"reasoning_effort": "low"} pour limiter la réflexion."""
+
     def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 120,
-                 client: httpx.Client | None = None):
+                 client: httpx.Client | None = None, max_tokens: int = 1500, no_think: bool = False,
+                 extra: dict | None = None):
         self.base = base_url.rstrip("/")
         self.model = model
         self.http = client or httpx.Client(timeout=timeout)
         self.headers = {"Authorization": f"Bearer {api_key}"}
+        self.max_tokens = max_tokens
+        self.no_think = no_think
+        self.extra = dict(extra or {})  # paramètres propres au serveur (ex. {"reasoning_effort": "low"})
 
-    def chat(self, messages: list[dict], temperature: float = 0.1, max_tokens: int = 1500) -> str:
+    @staticmethod
+    def _without_thinking(messages: list[dict]) -> list[dict]:
+        out = [dict(m) for m in messages]
+        for m in reversed(out):
+            if m.get("role") == "user" and isinstance(m.get("content"), str):
+                if "/no_think" not in m["content"]:
+                    m["content"] = m["content"].rstrip() + "\n/no_think"
+                break
+        return out
+
+    def _complete(self, messages: list[dict], temperature: float, max_tokens: int) -> tuple[str, str]:
         r = self.http.post(
             f"{self.base}/chat/completions",
             headers=self.headers,
-            json={"model": self.model, "messages": messages,
+            json={**self.extra, "model": self.model, "messages": messages,
                   "temperature": temperature, "max_tokens": max_tokens},
         )
         r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"] or ""
+        choice = r.json()["choices"][0]
+        return strip_thinking((choice.get("message") or {}).get("content") or ""), choice.get("finish_reason") or ""
+
+    def chat(self, messages: list[dict], temperature: float = 0.1, max_tokens: int | None = None) -> str:
+        budget = max_tokens or self.max_tokens
+        msgs = self._without_thinking(messages) if self.no_think else messages
+        text, reason = self._complete(msgs, temperature, budget)
+        if not text and reason == "length":
+            log.warning("%s : réflexion trop longue, aucune réponse avec %d jetons ; nouvel essai sans réflexion",
+                        self.model, budget)
+            text, reason = self._complete(self._without_thinking(messages), temperature, budget * 2)
+        if not text:
+            log.warning("%s : réponse vide (finish_reason=%s)", self.model, reason or "?")
+        return text
 
     def embed(self, texts: list[str], batch: int = 32) -> list[list[float]]:
         out: list[list[float]] = []
