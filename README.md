@@ -103,7 +103,7 @@ register_new_matrix_user -c /data/homeserver.yaml -u hermes --no-admin http://lo
 ```
 Si Synapse n'accepte que la connexion par Nextcloud (OIDC) et refuse les mots de passe, il faut un jeton d'accès. Obtenez-le avec un compte administrateur Synapse :
 ```bash
-curl -X POST -H "Authorization: Bearer <jeton-admin>" https://matrix.pbcannes.org/_synapse/admin/v1/users/@hermes:pbcannes.org/login -d '{}'
+curl -X POST -H "Authorization: Bearer <jeton-admin>" https://matrix.pbcannes.org/_synapse/admin/v1/users/@hermes:matrix.pbcannes.org/login -d '{}'
 ```
 Mettez le jeton obtenu dans `PBKB_MATRIX_ACCESS_TOKEN` (au lieu de `PBKB_MATRIX_PASSWORD`).
 
@@ -119,7 +119,7 @@ cp config/matrix_users.example.yaml config/matrix_users.yaml
 Complétez `.env`, puis adaptez `config/acl.yaml` (dossiers → groupes LDAP).
 Une règle sur un sous-dossier **remplace** celle du parent. Sans règle, l'accès est refusé à tous, sauf à `admin_groups`.
 
-Par défaut, `@jdupont:pbcannes.org` correspond à l'utilisateur Nextcloud `jdupont`. Listez les exceptions dans `config/matrix_users.yaml`.
+Par défaut, `@jdupont:matrix.pbcannes.org` correspond à l'utilisateur Nextcloud `jdupont`. Listez les exceptions dans `config/matrix_users.yaml`.
 
 ### 4. Démarrage et vérification
 ```bash
@@ -139,7 +139,7 @@ docker compose run --rm api pbkb ask "Hauteur sous plafond du salon Croisette ?"
 ```
 
 ### 5. Utilisation dans le chat
-- **En privé** : ouvrez une discussion avec `@hermes:pbcannes.org` et posez votre question.
+- **En privé** : ouvrez une discussion avec `@hermes:matrix.pbcannes.org` et posez votre question.
 - **Dans un salon** : invitez le bot, puis écrivez « Hermès : … » ou mentionnez-le.
 - Le bot accepte automatiquement les invitations des comptes du Palm Beach et refuse les autres.
 

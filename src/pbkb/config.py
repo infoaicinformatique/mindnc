@@ -25,7 +25,7 @@ class Settings(BaseSettings):
 
     # --- Bot Matrix (chat PBCAN) ----------------------------------------
     matrix_homeserver: str = "https://matrix.pbcannes.org"
-    matrix_user_id: str = "@hermes:pbcannes.org"
+    matrix_user_id: str = "@hermes:matrix.pbcannes.org"
     matrix_password: str = ""  # utilisé à la première connexion seulement (jeton conservé ensuite)
     # Variante si la connexion par mot de passe est désactivée sur Synapse (OIDC seul) :
     # jeton obtenu via l'API admin Synapse (POST /_synapse/admin/v1/users/<id>/login).
@@ -88,7 +88,7 @@ class Settings(BaseSettings):
     claude_excluded_groups: str = "kb-securite"
     # Résumé du matin
     summary_dir: str = "data/resumes"
-    summary_room: str = ""  # salon Matrix (ex. !abc:pbcannes.org ou #base-connaissances:pbcannes.org)
+    summary_room: str = ""  # salon Matrix (ex. !abc:matrix.pbcannes.org ou #base-connaissances:matrix.pbcannes.org)
     summary_groups: str = ""  # ne montrer que les documents de ces groupes (vide = tout)
     summary_nextcloud_dir: str = ""  # dépôt du résumé dans Nextcloud (ex. /Base de connaissances/_Cerveau/_Résumés)
 

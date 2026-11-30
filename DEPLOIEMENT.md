@@ -12,7 +12,7 @@ L'installation se fait en deux temps. D'abord, ce qui se prépare **hors de la V
 - [ ] Choisir les **groupes LDAP** par dossier, pour `config/acl.yaml`.
 
 ### Synapse (matrix.pbcannes.org)
-- [ ] Vérifier le **domaine des comptes** : `@prenom:pbcannes.org` ou `@prenom:matrix.pbcannes.org` ? Il sert pour `PBKB_MATRIX_USER_ID`.
+- [x] Domaine des comptes du chat : `@prenom:matrix.pbcannes.org` (vérifié sur le serveur, `server_name` de Synapse). C'est le domaine de `PBKB_MATRIX_USER_ID` et de `PBKB_SUMMARY_ROOM`.
 - [ ] Créer le compte du bot :
   ```bash
   register_new_matrix_user -c /data/homeserver.yaml -u hermes --no-admin http://localhost:8008
@@ -69,7 +69,7 @@ Le script :
    ```bash
    docker compose run --rm api pbkb ask "Hauteur sous plafond du salon Croisette ?" --user jdupont
    ```
-3. **Test dans le chat** : écrire en privé à `@hermes:pbcannes.org`.
+3. **Test dans le chat** : écrire en privé à `@hermes:matrix.pbcannes.org`.
 4. **Hermes Agent**, optionnel : créer un jeton, puis compléter `~/.hermes/config.yaml` avec `deploy/hermes-config.yaml`.
    ```bash
    docker compose run --rm api pbkb mcp-token --name hermes --groups kb-technique
