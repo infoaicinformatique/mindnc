@@ -5,12 +5,26 @@ from __future__ import annotations
 import base64
 import logging
 import re
+import time
 
 import httpx
 
 log = logging.getLogger("pbkb.models")
 
 THINK = re.compile(r"<think>.*?(</think>|$)", re.S)  # bloc de réflexion, fermé ou tronqué
+
+
+CONTEXT_HINTS = ("context", "too long", "too many tokens", "n_ctx", "exceeds", "longueur")
+RETRY_STATUS = {400, 408, 409, 425, 429, 500, 502, 503, 504}
+
+
+class ModelError(RuntimeError):
+    """Échec d'appel au modèle. kind : « unavailable » (serveur injoignable ou en erreur),
+    « too_long » (requête trop longue pour le contexte chargé), « rejected » (requête refusée)."""
+
+    def __init__(self, kind: str, detail: str = ""):
+        super().__init__(f"{kind}: {detail}"[:400])
+        self.kind, self.detail = kind, detail
 
 
 def strip_thinking(text: str) -> str:
@@ -26,7 +40,7 @@ class OpenAICompat:
 
     def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 120,
                  client: httpx.Client | None = None, max_tokens: int = 1500, no_think: bool = False,
-                 extra: dict | None = None):
+                 extra: dict | None = None, retry_wait: float = 3.0):
         self.base = base_url.rstrip("/")
         self.model = model
         self.http = client or httpx.Client(timeout=timeout)
@@ -34,6 +48,7 @@ class OpenAICompat:
         self.max_tokens = max_tokens
         self.no_think = no_think
         self.extra = dict(extra or {})  # paramètres propres au serveur (ex. {"reasoning_effort": "low"})
+        self.retry_wait = retry_wait
 
     @staticmethod
     def _without_thinking(messages: list[dict]) -> list[dict]:
@@ -46,13 +61,30 @@ class OpenAICompat:
         return out
 
     def _complete(self, messages: list[dict], temperature: float, max_tokens: int) -> tuple[str, str]:
-        r = self.http.post(
-            f"{self.base}/chat/completions",
-            headers=self.headers,
-            json={**self.extra, "model": self.model, "messages": messages,
-                  "temperature": temperature, "max_tokens": max_tokens},
-        )
-        r.raise_for_status()
+        """Un appel, avec un seul nouvel essai après une erreur passagère (serveur injoignable,
+        modèle en cours de chargement, surcharge). Une requête trop longue n'est pas réessayée."""
+        body = {**self.extra, "model": self.model, "messages": messages,
+                "temperature": temperature, "max_tokens": max_tokens}
+        for attempt in (1, 2):
+            try:
+                r = self.http.post(f"{self.base}/chat/completions", headers=self.headers, json=body)
+            except httpx.TransportError as e:
+                err = ModelError("unavailable", f"{type(e).__name__} {e}")
+            else:
+                if r.status_code < 400:
+                    break
+                detail = r.text[:300]
+                if r.status_code in (400, 413, 422) and any(h in detail.lower() for h in CONTEXT_HINTS):
+                    raise ModelError("too_long", detail)
+                kind = "rejected" if r.status_code < 500 and r.status_code != 429 else "unavailable"
+                err = ModelError(kind, f"HTTP {r.status_code} {detail}")
+                if r.status_code not in RETRY_STATUS:
+                    raise err
+            if attempt == 1:
+                log.warning("%s : %s ; nouvel essai dans %.0f s", self.model, err, self.retry_wait)
+                time.sleep(self.retry_wait)
+        else:
+            raise err
         choice = r.json()["choices"][0]
         return strip_thinking((choice.get("message") or {}).get("content") or ""), choice.get("finish_reason") or ""
 

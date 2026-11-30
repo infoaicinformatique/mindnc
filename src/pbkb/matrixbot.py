@@ -16,6 +16,7 @@ import html
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Awaitable, Callable
@@ -38,7 +39,13 @@ HELP_MEMORY = ("\n\nMémoire : « retiens que… » pour me confier une préfér
 REFUSED = "Désolé, je ne réponds qu'aux comptes du Palm Beach."
 INDEX_STATUS_RE = re.compile(r"^\s*(?:[ée]tat|statut|avancement)\s+(?:de\s+(?:l['’]\s*|la\s+)?)?(?:index(?:ation)?|base)\b.*$"
                              r"|^\s*(?:index|indexation)\s*\??\s*$", re.I)
-ERROR = "Une erreur technique m'empêche de répondre pour le moment. AIC Informatique a été prévenu."
+ERROR = "Une erreur technique m'empêche de répondre pour le moment. L'incident a été enregistré : réessayez plus tard."
+ERROR_ALERTED = ("Une erreur technique m'empêche de répondre pour le moment. AIC Informatique a été alerté "
+                 "automatiquement : réessayez plus tard.")
+MODEL_UNAVAILABLE = ("Le modèle d'IA ne répond pas pour le moment (serveur de modèles indisponible ou en cours de "
+                     "démarrage). Réessayez dans quelques minutes.")
+MODEL_TOO_LONG = ("Votre question demande plus de contexte que le modèle ne peut en traiter. "
+                  "Reformulez-la plus précisément (un équipement, un local, un document).")
 UNDECRYPTABLE = ("Je n'arrive pas à déchiffrer votre message. Fermez et rouvrez la conversation, "
                  "ou renvoyez votre question ; si le problème persiste, prévenez AIC Informatique.")
 
@@ -135,10 +142,12 @@ class Brain:
 
     def __init__(self, bot_id: str, bot_names: list[str], resolver: UserResolver,
                  groups_for_user: Callable[[str], list[str]],
-                 ask: Callable[..., str], memory=None, index_status: Callable[[list[str]], str] | None = None):
+                 ask: Callable[..., str], memory=None, index_status: Callable[[list[str]], str] | None = None,
+                 alert: Callable[[str, str], None] | None = None):
         self.bot_id, self.bot_names, self.resolver = bot_id, bot_names, resolver
         self.groups_for_user, self.ask, self.memory = groups_for_user, ask, memory
         self.index_status = index_status
+        self.alert = alert  # alert(clé, texte) : alerte d'exploitation (salon de supervision)
 
     def reply(self, msg: Incoming, notify: Callable[[str], None] | None = None) -> str | None:
         if msg.sender == self.bot_id:
@@ -173,9 +182,29 @@ class Brain:
             if standalone != question:
                 text = f"_Compris : « {standalone} »_\n\n{text}"
             return text
-        except Exception:
+        except Exception as e:
             log.exception("échec de la réponse à %s", msg.event_id)
-            return ERROR
+            return self._error_reply(e, msg)
+
+    def _error_reply(self, e: Exception, msg: Incoming) -> str:
+        """Message adapté à la cause, et alerte d'exploitation (sans le texte de la question)."""
+        from .claude import redact
+        from .models import ModelError
+
+        kind = e.kind if isinstance(e, ModelError) else type(e).__name__
+        alerted = False
+        if self.alert is not None:
+            detail = redact(str(e))[0][:200]
+            try:
+                self.alert(kind, f"⚠️ Hermès : échec d'une réponse ({kind}) pour {msg.sender}. Détail : {detail}")
+                alerted = True
+            except Exception:
+                log.exception("alerte d'exploitation impossible")
+        if isinstance(e, ModelError) and e.kind == "unavailable":
+            return MODEL_UNAVAILABLE
+        if isinstance(e, ModelError) and e.kind == "too_long":
+            return MODEL_TOO_LONG
+        return ERROR_ALERTED if alerted else ERROR
 
     @staticmethod
     def _memory(fn, default=None):
@@ -192,7 +221,8 @@ class Brain:
 class MatrixBot:
     def __init__(self, homeserver: str, user_id: str, password: str, store_path: str, brain: Brain,
                  device_name: str = "Hermès (base de connaissances)", allowed_inviter_server: str | None = None,
-                 access_token: str = "", summary_room: str = "", summary_dir: str = "data/resumes"):
+                 access_token: str = "", summary_room: str = "", summary_dir: str = "data/resumes",
+                 alert_room: str = "", alert_every: float = 900):
         from nio import AsyncClient, AsyncClientConfig
 
         self.store = Path(store_path)
@@ -201,6 +231,9 @@ class MatrixBot:
         self.password = password
         self.access_token = access_token
         self.summary_room = summary_room
+        self.alert_room = alert_room
+        self.alert_every = alert_every
+        self._last_alert: dict[str, float] = {}
         self.summary_file = Path(summary_dir) / "a_publier.md"
         self.device_name = device_name
         self.brain = brain
@@ -282,6 +315,34 @@ class MatrixBot:
         await self.client.join(room.room_id)
         log.info("salon rejoint : %s (invité par %s)", room.room_id, event.sender)
 
+    async def _room_id(self, room: str) -> str:
+        """Identifiant d'un salon (alias #… ou !…), en le rejoignant si besoin."""
+        from nio import JoinResponse
+
+        if room not in self.client.rooms:
+            resp = await self.client.join(room)
+            if isinstance(resp, JoinResponse):
+                return resp.room_id
+        return room
+
+    async def send_alert(self, key: str, text: str) -> None:
+        """Alerte dans le salon de supervision, au plus une par type d'erreur toutes les 15 min."""
+        now = time.monotonic()
+        if not self.alert_room or now - self._last_alert.get(key, -1e9) < self.alert_every:
+            return
+        self._last_alert[key] = now
+        await self._send(await self._room_id(self.alert_room), {"msgtype": "m.notice", "body": text})
+
+    def install_alerts(self, loop) -> None:
+        """Branche les alertes du « cerveau » (appelé depuis un fil de calcul) sur la boucle Matrix."""
+        if not self.alert_room:
+            return
+
+        def alert(key: str, text: str) -> None:
+            asyncio.run_coroutine_threadsafe(self.send_alert(key, text), loop).result(30)
+
+        self.brain.alert = alert
+
     async def post_summaries(self, every: float = 60) -> None:
         """Publie le résumé du matin écrit par l'indexation de nuit (fichier a_publier.md)."""
         from nio import JoinResponse
@@ -314,6 +375,7 @@ class MatrixBot:
         self.client.add_event_callback(self.on_message, RoomMessageText)
         self.client.add_event_callback(self.on_undecryptable, MegolmEvent)
         self.client.add_event_callback(self.on_invite, InviteMemberEvent)
+        self.install_alerts(asyncio.get_running_loop())
         log.info("bot Matrix prêt (%s)", self.client.user_id)
         poster = asyncio.create_task(self.post_summaries())
         try:
@@ -334,7 +396,7 @@ def run_bot(services) -> None:
                   memory=services.memory, index_status=services.index_status)
     bot = MatrixBot(s.matrix_homeserver, s.matrix_user_id, s.matrix_password, s.matrix_store_path,
                     brain, allowed_inviter_server=s.matrix_server_name, access_token=s.matrix_access_token,
-                    summary_room=s.summary_room, summary_dir=s.summary_dir)
+                    summary_room=s.summary_room, summary_dir=s.summary_dir, alert_room=s.alert_room)
 
     async def main():
         try:
