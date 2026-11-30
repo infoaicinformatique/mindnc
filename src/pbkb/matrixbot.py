@@ -4,7 +4,7 @@
 - Gère le chiffrement de bout en bout (matrix-nio + vodozemac) : les messages privés Element
   sont chiffrés par défaut.
 - Identifie la personne par son identifiant Matrix. Les comptes du chat étant créés par la
-  connexion Nextcloud (OIDC), la partie locale (@jdupont:pbcannes.org → jdupont) est
+  connexion Nextcloud (OIDC), la partie locale (@jdupont:matrix.pbcannes.org → jdupont) est
   l'identifiant Nextcloud ; un fichier de correspondance permet de traiter les exceptions.
 - N'accepte que les utilisateurs du serveur du Palm Beach (pas de comptes fédérés).
 """
