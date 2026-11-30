@@ -28,12 +28,15 @@ log = logging.getLogger("pbkb.matrix")
 HELP = ("Bonjour, je suis Hermès, l'assistant technique du Palm Beach. Posez-moi une question sur "
         "les plans, les équipements ou la documentation ; je réponds uniquement avec les documents "
         "auxquels vous avez accès, en citant mes sources.\n\nDans un salon, mentionnez-moi ; "
-        "en message privé, écrivez simplement votre question.")
+        "en message privé, écrivez simplement votre question.\n\n"
+        "« État de l'index » : nombre de documents que vous pouvez interroger, et indexation en cours ou terminée.")
 HELP_MEMORY = ("\n\nMémoire : « retiens que… » pour me confier une préférence ou votre périmètre, "
                "« ma mémoire » pour la relire, « oublie… » ou « oublie tout » pour l'effacer, "
                "« nouveau sujet » pour changer de conversation. Votre note n'est partagée qu'avec vous "
                "dans Nextcloud, et ne contient jamais d'extrait de document.")
 REFUSED = "Désolé, je ne réponds qu'aux comptes du Palm Beach."
+INDEX_STATUS_RE = re.compile(r"^\s*(?:[ée]tat|statut|avancement)\s+(?:de\s+(?:l['’]\s*|la\s+)?)?(?:index(?:ation)?|base)\b.*$"
+                             r"|^\s*(?:index|indexation)\s*\??\s*$", re.I)
 ERROR = "Une erreur technique m'empêche de répondre pour le moment. AIC Informatique a été prévenu."
 UNDECRYPTABLE = ("Je n'arrive pas à déchiffrer votre message. Fermez et rouvrez la conversation, "
                  "ou renvoyez votre question ; si le problème persiste, prévenez AIC Informatique.")
@@ -131,9 +134,10 @@ class Brain:
 
     def __init__(self, bot_id: str, bot_names: list[str], resolver: UserResolver,
                  groups_for_user: Callable[[str], list[str]],
-                 ask: Callable[..., str], memory=None):
+                 ask: Callable[..., str], memory=None, index_status: Callable[[list[str]], str] | None = None):
         self.bot_id, self.bot_names, self.resolver = bot_id, bot_names, resolver
         self.groups_for_user, self.ask, self.memory = groups_for_user, ask, memory
+        self.index_status = index_status
 
     def reply(self, msg: Incoming, notify: Callable[[str], None] | None = None) -> str | None:
         if msg.sender == self.bot_id:
@@ -152,6 +156,8 @@ class Brain:
             return HELP + (HELP_MEMORY if with_memory else "")
         try:
             groups = self.groups_for_user(uid)
+            if self.index_status is not None and INDEX_STATUS_RE.match(question):
+                return self.index_status(groups)
             log.info("question de %s (%s, groupes %s)", msg.sender, uid, groups)
             mem = self.memory if self.memory is not None and groups and self.memory.enabled_for(groups) else None
             if mem is None:
@@ -324,7 +330,7 @@ def run_bot(services) -> None:
     brain = Brain(s.matrix_user_id, [n.strip() for n in s.matrix_bot_names.split(",") if n.strip()],
                   resolver, services.groups_for_user,
                   lambda q, g, uid, notify, user_context="": services.ask(q, g, uid, notify, user_context).text,
-                  memory=services.memory)
+                  memory=services.memory, index_status=services.index_status)
     bot = MatrixBot(s.matrix_homeserver, s.matrix_user_id, s.matrix_password, s.matrix_store_path,
                     brain, allowed_inviter_server=s.matrix_server_name, access_token=s.matrix_access_token,
                     summary_room=s.summary_room, summary_dir=s.summary_dir)

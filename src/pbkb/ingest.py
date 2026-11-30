@@ -146,7 +146,8 @@ def extract_file(kind: str, local: Path, proc: Processors, deadline_check: Calla
 
 
 def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: Acl, state: State,
-               roots: list[str], proc: Processors, deadline: float | None = None) -> Report:
+               roots: list[str], proc: Processors, deadline: float | None = None, status=None) -> Report:
+    """status : StatusWriter facultatif (progression lisible dans le chat, « état de l'index »)."""
     rep = Report()
     present: dict[str, RemoteFile] = {}
     for root in roots:
@@ -170,7 +171,11 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
             raise DeadlineReached()
 
     order = sorted(present.items(), key=lambda kv: (KIND_ORDER[kind_of(kv[1].path, proc.fiche_dirs)], kv[1].path))
-    for fid, f in order:
+    if status:
+        status.start(len(order))
+    for done, (fid, f) in enumerate(order):
+        if status:
+            status.step(rep.indexed, len(rep.errors), done)
         kind = kind_of(f.path, proc.fiche_dirs)
         groups = acl.groups_for(f.path)
         caps = proc.caps(kind)
@@ -228,4 +233,7 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
             rep.errors.append(f"{f.path}: {e}")
     if proc.facts:
         rep.new_contradictions, rep.resolved_contradictions = proc.facts.store.refresh_contradictions()
+    if status:
+        status.step(rep.indexed, len(rep.errors), len(order) if not rep.stopped_by_deadline else done, force=True)
+        status.finish(rep.stopped_by_deadline)
     return rep
