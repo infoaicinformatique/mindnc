@@ -24,14 +24,17 @@ from .fiches import fiche_facts, fiche_pages, parse_fiche
 from .media import AUDIO_EXT, VIDEO_EXT, DeadlineReached, extract_media
 from .models import OpenAICompat
 from .nextcloud import NextcloudClient, RemoteFile
+from .office import OFFICE_EXT, extract_office
 from .reliability import FactEngine
 from .store import Store
 
 log = logging.getLogger("pbkb.ingest")
 
-KINDS = {".pdf": "pdf", ".dwg": "cad", ".dxf": "cad", **{e: "media" for e in VIDEO_EXT + AUDIO_EXT}}
-KIND_ORDER = {"fiche": 0, "pdf": 1, "cad": 2, "media": 3}
-KIND_LABEL = {"fiche": "fiches", "pdf": "PDF", "cad": "plans AutoCAD", "media": "vidéos/audios"}
+KINDS = {".pdf": "pdf", ".dwg": "cad", ".dxf": "cad", **{e: "office" for e in OFFICE_EXT},
+         **{e: "media" for e in VIDEO_EXT + AUDIO_EXT}}
+KIND_ORDER = {"fiche": 0, "pdf": 1, "office": 2, "cad": 3, "media": 4}
+KIND_LABEL = {"fiche": "fiches", "pdf": "PDF", "office": "documents Word/Excel/texte", "cad": "plans AutoCAD",
+              "media": "vidéos/audios"}
 
 
 def _under(path: str, folder: str) -> bool:
@@ -67,7 +70,7 @@ class Processors:
 
     def caps(self, kind: str) -> str:
         """Signature des traitements actifs pour ce type : si elle change, le fichier est retraité."""
-        have = {"fiche": [], "pdf": [("ocr", self.ocr)], "cad": [("vision", self.vision)],
+        have = {"fiche": [], "pdf": [("ocr", self.ocr)], "office": [], "cad": [("vision", self.vision)],
                 "media": [("asr", self.transcribe), ("vision", self.vision)]}[kind]
         have = have + [("faits", self.facts)]
         return ",".join(n for n, f in have if f is not None)
@@ -127,6 +130,8 @@ def extract_file(kind: str, local: Path, proc: Processors, deadline_check: Calla
         pages = fiche_pages(fiche)
         pages[0].facts = fiche_facts(fiche)
         return pages
+    if kind == "office":
+        return extract_office(local)
     if kind == "pdf":
         return extract_pdf(local.read_bytes(), proc.ocr, proc.min_native_chars, proc.dpi)
     if kind == "cad":

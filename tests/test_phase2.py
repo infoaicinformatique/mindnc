@@ -139,9 +139,9 @@ def test_ingest_dispatch_order_caps_and_answer(tmp_path, store, acl):
         "/KB/Vidéos/visite.mp4": ("e", make_video(tmp_path / "v.mp4", 20).read_bytes()),
         "/KB/Plans/reseau.dxf": ("e", make_dxf(tmp_path / "p.dxf").read_bytes()),
         "/KB/Docs/notice.pdf": ("e", make_pdf(["Notice de la baie B2, garantie 5 ans"])),
-        "/KB/Docs/notes.docx": ("e", b"ignored"),
+        "/KB/Docs/photo.jpg": ("e", b"ignored"),
     })
-    assert kind_of("/a/B.DWG") == "cad" and kind_of("/a/b.MOV") == "media" and kind_of("/a/b.docx") is None
+    assert kind_of("/a/B.DWG") == "cad" and kind_of("/a/b.MOV") == "media" and kind_of("/a/b.jpg") is None
     order = []
     proc = Processors(chunk_size=600, overlap=50, min_native_chars=10,
                       vision=lambda png, p: order.append("vision") or "description")

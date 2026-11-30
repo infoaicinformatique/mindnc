@@ -12,7 +12,7 @@ RUN curl -fsSL https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG_VERSION}.tar
 FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     PATH=/opt/libredwg/bin:$PATH LD_LIBRARY_PATH=/opt/libredwg/lib MPLBACKEND=Agg
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core \
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg antiword fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=libredwg /opt/libredwg /opt/libredwg
 WORKDIR /app
