@@ -47,7 +47,10 @@ def cmd_ingest(deadline: float | None = None, morning_summary: bool = False) -> 
         max_frames=s.video_max_frames, max_file_mb=s.max_file_mb,
         fiche_dirs=s._list(s.fiche_dirs), facts=svc.fact_engine(),
     )
-    rep = run_ingest(svc.nc, svc.store, svc.embedder, svc.acl(), State("data/state.json"), s.roots, proc, deadline)
+    from .index_status import StatusWriter
+
+    rep = run_ingest(svc.nc, svc.store, svc.embedder, svc.acl(), State("data/state.json"), s.roots, proc, deadline,
+                     status=StatusWriter("data/ingest_status.json"))
     logging.info("Indexation terminée : %s", rep.summary())
     for e in rep.errors:
         logging.error("  %s", e)

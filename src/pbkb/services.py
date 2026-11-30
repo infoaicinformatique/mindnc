@@ -97,6 +97,12 @@ class Services:
         return answer(question, groups, self.store, self.embedder, self.llm, self.s.top_k,
                       facts=self.facts, claude=self.claude, uid=uid, notify=notify, user_context=user_context)
 
+    def index_status(self, groups: list[str]) -> str:
+        """Réponse à « état de l'index » (documents visibles par ces groupes, progression)."""
+        from .index_status import describe
+
+        return describe(groups, "data")
+
     @cached_property
     def memory(self):
         """Mémoire par utilisateur (None si désactivée)."""
