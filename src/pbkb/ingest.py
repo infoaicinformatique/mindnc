@@ -90,6 +90,7 @@ class Report:
     deleted: int = 0
     skipped_pages: int = 0
     too_big: int = 0
+    rebuilt: str = ""  # raison d'une reconstruction complète de l'index (changement de modèle)
     new_contradictions: int = 0
     resolved_contradictions: int = 0
     fact_status: Counter = field(default_factory=Counter)
@@ -99,7 +100,7 @@ class Report:
 
     def summary(self) -> str:
         kinds = ", ".join(f"{n} {KIND_LABEL[k]}" for k, n in sorted(self.by_kind.items()))
-        s = (f"{self.seen} fichiers vus, {self.indexed} indexés ({kinds or 'aucun'}), {self.unchanged} inchangés, "
+        s = (f"index reconstruit ({self.rebuilt}) ; " if self.rebuilt else "") + (f"{self.seen} fichiers vus, {self.indexed} indexés ({kinds or 'aucun'}), {self.unchanged} inchangés, "
              f"{self.acl_updated} droits mis à jour, {self.deleted} retirés, "
              f"{self.skipped_pages} pages scannées non lues (OCR désactivé), "
              f"{self.too_big} fichiers trop volumineux, {len(self.errors)} erreurs")
@@ -162,10 +163,38 @@ def _has_scanned_pages(local: Path, min_native_chars: int) -> bool:
         return any(len(page.get_text().strip()) < min_native_chars for page in doc)
 
 
+def check_embedding_model(store: Store, embedder, state: State) -> str:
+    """Si le modèle d'embeddings a changé (nom ou taille des vecteurs), l'index est vidé et tous
+    les fichiers seront retraités : des vecteurs de deux modèles ne sont pas comparables.
+    Renvoie la raison de la reconstruction, ou "" si rien ne change."""
+    meta_path = state.path.parent / "index_meta.json"
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.exists() else {}
+    except (OSError, ValueError):
+        meta = {}
+    model = getattr(embedder, "model", "") or ""
+    reason = ""
+    if meta.get("embed_model") and model and meta["embed_model"] != model:
+        reason = f"modèle d'embeddings changé ({meta['embed_model']} → {model})"
+    elif store.exists():
+        current, dim = store.dim(), len(embedder.embed(["dimension"])[0])
+        if current and current != dim:
+            reason = f"taille des vecteurs changée ({current} → {dim})"
+    if reason:
+        log.warning("%s : index vidé, tous les fichiers seront réindexés", reason)
+        store.drop()
+        state.files.clear()
+        state.save()
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
+    meta_path.write_text(json.dumps({"embed_model": model}, ensure_ascii=False), encoding="utf-8")
+    return reason
+
+
 def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: Acl, state: State,
                roots: list[str], proc: Processors, deadline: float | None = None, status=None) -> Report:
     """status : StatusWriter facultatif (progression lisible dans le chat, « état de l'index »)."""
     rep = Report()
+    rep.rebuilt = check_embedding_model(store, embedder, state)
     present: dict[str, RemoteFile] = {}
     for root in roots:
         for f in nc.walk(root):
