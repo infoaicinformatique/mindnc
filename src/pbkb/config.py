@@ -81,6 +81,14 @@ class Settings(BaseSettings):
     def vlm_for(self, use: str) -> bool:
         return use in {u.strip() for u in self.vlm_uses.split(",")}
 
+    # Modèle de vision propre aux images des vidéos (vide = celui de PBKB_VLM_MODEL). Un modèle léger
+    # (ex. Qwen3-VL-8B) suffit pour décrire une image et va bien plus vite que le modèle d'OCR.
+    # Le renseigner active la description des images des vidéos, même si « videos » manque dans PBKB_VLM_USES.
+    video_vlm_base_url: str = ""  # vide = PBKB_VLM_BASE_URL
+    video_vlm_api_key: str = ""  # vide = PBKB_VLM_API_KEY
+    video_vlm_model: str = ""
+    video_vlm_max_tokens: int = 1500
+
     # Transcription audio/vidéo (Whisper ou Voxtral via vLLM ; vide = transcription désactivée)
     asr_base_url: str = "http://rtx5090:8002/v1"
     asr_api_key: str = "local"

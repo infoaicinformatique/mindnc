@@ -143,7 +143,7 @@ class OpenAICompat:
                 {"type": "text", "text": prompt},
             ]}],
             temperature=0.0,
-            max_tokens=2000,
+            max_tokens=min(2000, self.max_tokens) if self.max_tokens else 2000,
         )
 
     def ocr_image(self, png: bytes) -> str:

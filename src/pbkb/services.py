@@ -51,6 +51,18 @@ class Services:
                             max_tokens=self.s.vlm_max_tokens, extra=self.s.vlm_extra)
 
     @cached_property
+    def video_vlm(self) -> OpenAICompat | None:
+        """Vision des images de vidéos : modèle dédié s'il est renseigné, sinon le modèle de vision général."""
+        if not self.s.video_vlm_model:
+            return self.vlm
+        return OpenAICompat(self.s.video_vlm_base_url or self.s.vlm_base_url,
+                            self.s.video_vlm_api_key or self.s.vlm_api_key, self.s.video_vlm_model, timeout=300,
+                            max_tokens=self.s.video_vlm_max_tokens, extra=self.s.vlm_extra)
+
+    def video_vision_enabled(self) -> bool:
+        return self.video_vlm is not None and (bool(self.s.video_vlm_model) or self.s.vlm_for("videos"))
+
+    @cached_property
     def asr(self) -> OpenAICompat | None:
         if not self.s.asr_model:
             return None
