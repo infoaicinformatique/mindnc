@@ -60,6 +60,8 @@ class Settings(BaseSettings):
     embed_base_url: str = "http://rtx4500:8001/v1"
     embed_api_key: str = "local"
     embed_model: str = "Qwen/Qwen3-Embedding-4B"
+    # Consigne placée devant les QUESTIONS seulement (recommandée par Qwen3-Embedding ; vide pour nomic, bge-m3)
+    embed_query_prefix: str = ""
     # Modèle de vision pour l'OCR des pages scannées (vide = OCR désactivé, pages ignorées).
     vlm_base_url: str = "http://rtx5090:8000/v1"
     vlm_api_key: str = "local"

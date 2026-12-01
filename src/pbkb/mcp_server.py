@@ -78,7 +78,9 @@ def build_mcp(services: Services | None = None) -> MCPServer:
         from .claude import redact
 
         groups = svc.acl().effective(_caller_groups())
-        vec = svc.embedder.embed([query])[0]
+        from .answer import query_vector
+
+        vec = query_vector(svc.embedder, query)
         return [
             {"document": h.name, "path": h.path, "page": h.page, "link": h.link,
              "ocr": h.method == "ocr", "score": round(h.score, 4), "text": redact(h.text)[0]}

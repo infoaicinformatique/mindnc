@@ -49,6 +49,17 @@ class Store:
     def exists(self) -> bool:
         return self.c.collection_exists(self.col)
 
+    def dim(self) -> int | None:
+        """Taille des vecteurs de l'index existant (None s'il n'existe pas)."""
+        if not self.exists():
+            return None
+        vectors = self.c.get_collection(self.col).config.params.vectors
+        return getattr(vectors, "size", None)
+
+    def drop(self) -> None:
+        if self.exists():
+            self.c.delete_collection(self.col)
+
     def _file_filter(self, file_id: str) -> qm.Filter:
         return qm.Filter(must=[qm.FieldCondition(key="file_id", match=qm.MatchValue(value=file_id))])
 

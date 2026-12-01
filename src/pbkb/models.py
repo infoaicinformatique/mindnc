@@ -40,7 +40,7 @@ class OpenAICompat:
 
     def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 120,
                  client: httpx.Client | None = None, max_tokens: int = 1500, no_think: bool = False,
-                 extra: dict | None = None, retry_wait: float = 3.0):
+                 extra: dict | None = None, retry_wait: float = 3.0, query_prefix: str = ""):
         self.base = base_url.rstrip("/")
         self.model = model
         self.http = client or httpx.Client(timeout=timeout)
@@ -49,6 +49,7 @@ class OpenAICompat:
         self.no_think = no_think
         self.extra = dict(extra or {})  # paramètres propres au serveur (ex. {"reasoning_effort": "low"})
         self.retry_wait = retry_wait
+        self.query_prefix = query_prefix  # consigne ajoutée aux seules questions (ex. Qwen3-Embedding)
 
     @staticmethod
     def _without_thinking(messages: list[dict]) -> list[dict]:
@@ -99,6 +100,11 @@ class OpenAICompat:
         if not text:
             log.warning("%s : réponse vide (finish_reason=%s)", self.model, reason or "?")
         return text
+
+    def embed_query(self, text: str) -> list[float]:
+        """Vecteur d'une question. Certains modèles (Qwen3-Embedding, E5…) attendent une consigne
+        devant les questions, mais pas devant les documents."""
+        return self.embed([self.query_prefix + text])[0]
 
     def embed(self, texts: list[str], batch: int = 32) -> list[list[float]]:
         out: list[list[float]] = []

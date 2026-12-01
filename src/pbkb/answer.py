@@ -71,8 +71,15 @@ def format_context(hits: list[Hit]) -> str:
     )
 
 
+def query_vector(embedder, text: str) -> list[float]:
+    """Vecteur d'une question (avec la consigne propre au modèle d'embeddings, s'il en a une)."""
+    if hasattr(embedder, "embed_query"):
+        return embedder.embed_query(text)
+    return embedder.embed([text])[0]
+
+
 def retrieve(question: str, groups: list[str], store: Store, embedder: OpenAICompat, k: int) -> list[Hit]:
-    vec = embedder.embed([question])[0]
+    vec = query_vector(embedder, question)
     fiches = [h for h in store.search(vec, groups, 3, kind="fiche") if h.score >= 0.3]
     seen = {(h.file_id, h.page, h.text) for h in fiches}
     rest = [h for h in store.search(vec, groups, k) if (h.file_id, h.page, h.text) not in seen]

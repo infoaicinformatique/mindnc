@@ -34,7 +34,8 @@ class Services:
 
     @cached_property
     def embedder(self) -> OpenAICompat:
-        return OpenAICompat(self.s.embed_base_url, self.s.embed_api_key, self.s.embed_model)
+        return OpenAICompat(self.s.embed_base_url, self.s.embed_api_key, self.s.embed_model,
+                            query_prefix=self.s.embed_query_prefix.replace("\\n", "\n"))
 
     @cached_property
     def llm(self) -> OpenAICompat:
