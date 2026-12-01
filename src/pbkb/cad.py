@@ -8,6 +8,7 @@ est en plus décrit par le modèle de vision, pour ce que seule la lecture du de
 from __future__ import annotations
 
 import logging
+import re
 import shlex
 import subprocess
 import tempfile
@@ -210,7 +211,10 @@ def dwg_texts(dwg: Path, timeout: int = 600, max_chars: int = 400_000) -> list[s
         raise ConversionError(f"lecture DWG directe impossible : {e}") from e
     if not out.exists() or out.stat().st_size == 0:
         raise ConversionError("lecture DWG directe en échec")
-    data = json.loads(out.read_bytes().decode("utf-8", errors="replace"))
+    raw = out.read_bytes().decode("utf-8", errors="replace")
+    # LibreDWG écrit « nan » / « -nan » / « inf » pour des coordonnées invalides : ce n'est pas du JSON
+    raw = re.sub(r"(?<=[:\[,\s])-?(?:nan|inf)(?=[,\]\s}])", "null", raw)
+    data = json.loads(raw)
     seen, texts, total = set(), [], 0
 
     def walk(o) -> None:

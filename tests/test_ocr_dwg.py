@@ -63,3 +63,13 @@ def test_extract_dwg_replis(tmp_path, monkeypatch):
 
 def test_caracteres_invalides():
     assert cad._clean("Salle\udce9  A") == "Salle? A"
+
+
+def test_dwg_texts_tolere_nan(tmp_path, monkeypatch):
+    dwg = tmp_path / "p.dwg"; dwg.write_bytes(b"x")
+
+    def fake_run(args, **kw):
+        (tmp_path / "p.json").write_text('{"objects": [{"points": [[ -nan, -nan ], [1, inf]], '
+                                         '"text_value": "TGBT\\\\PSalle"}, {"text": "TGBT\\\\PSalle"}]}')
+    monkeypatch.setattr(cad.subprocess, "run", fake_run)
+    assert cad.dwg_texts(dwg) == ["TGBT Salle"]  # nan toléré, texte dédoublonné, \P (saut MTEXT) retiré
