@@ -46,7 +46,8 @@ class Services:
     def vlm(self) -> OpenAICompat | None:
         if not self.s.vlm_model:
             return None
-        return OpenAICompat(self.s.vlm_base_url, self.s.vlm_api_key, self.s.vlm_model, timeout=300)
+        return OpenAICompat(self.s.vlm_base_url, self.s.vlm_api_key, self.s.vlm_model, timeout=300,
+                            max_tokens=self.s.vlm_max_tokens, extra=self.s.vlm_extra)
 
     @cached_property
     def asr(self) -> OpenAICompat | None:

@@ -14,15 +14,17 @@ def test_regex():
 
 def test_describe_filtre_par_groupes_et_progression(tmp_path):
     (tmp_path / "state.json").write_text(json.dumps({
-        "1": {"path": "/IT/a.pdf", "groups": ["Technique", "__admin__"], "kind": "pdf"},
-        "2": {"path": "/IT/b.docx", "groups": ["Technique", "__admin__"], "kind": "office"},
-        "3": {"path": "/Secu/c.pdf", "groups": ["kb-securite", "__admin__"], "kind": "pdf"}}))
+        "1": {"path": "/IT/a.pdf", "groups": ["Technique", "__admin__"], "kind": "pdf", "chunks": 3},
+        "2": {"path": "/IT/b.docx", "groups": ["Technique", "__admin__"], "kind": "office", "chunks": 5},
+        "3": {"path": "/Secu/c.pdf", "groups": ["kb-securite", "__admin__"], "kind": "pdf", "chunks": 2},
+        "4": {"path": "/IT/scan.pdf", "groups": ["Technique", "__admin__"], "kind": "pdf", "chunks": 0}}))
     w = StatusWriter(tmp_path / "ingest_status.json", every=0)
     w.start(10)
     w.step(indexed=2, errors=0, done=4)
     txt = describe(["Technique"], tmp_path)
     assert "**2**" in txt and "1 PDF" in txt and "1 Word/Excel/texte" in txt
     assert "c.pdf" not in txt and "Secu" not in txt  # aucun nom de fichier
+    assert "Sans texte exploitable pour l'instant : 1 PDF" in txt  # le scan n'est pas compté comme interrogeable
     assert "en cours" in txt and "4 / 10 fichiers examinés (40 %)" in txt
     assert "**0**" in describe(["Salle"], tmp_path)
     w.finish()
