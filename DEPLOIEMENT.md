@@ -104,6 +104,25 @@ Avec `PBKB_VLM_MODEL` renseigné et `PBKB_VLM_USES=ocr`, seule la lecture des pa
 
 Les plans AutoCAD que la conversion DXF ne permet pas de relire sont repris avec la conversion « minimale » de LibreDWG (`-m`), puis, en dernier recours, par lecture directe de leurs textes (`dwgread -O JSON`). Leurs sources sont alors signalées « textes du plan, lecture simplifiée ».
 
+## Vidéos et audios : son et image
+
+Chaque vidéo est traitée deux fois : le **son** est transcrit, et des **images** (une toutes les `PBKB_VIDEO_FRAME_EVERY` secondes, images identiques écartées, `PBKB_VIDEO_MAX_FRAMES` au plus) sont décrites par un modèle de vision. Les deux sont citées avec leur horodatage. Les fichiers audio n'ont que la transcription.
+
+**Transcription sans carte graphique** : le service `asr` du `docker-compose.yml` (Speaches, faster-whisper sur processeur). Il ne démarre que si `.env` contient `COMPOSE_PROFILES=asr`.
+
+```bash
+docker compose up -d asr
+# identifiant exact du modèle large-v3-turbo dans le catalogue, puis téléchargement (une seule fois)
+docker compose exec asr curl -s "http://localhost:8000/v1/registry?task=automatic-speech-recognition" | grep -io '"id":"[^"]*large-v3-turbo[^"]*"'
+docker compose exec asr curl -s -X POST "http://localhost:8000/v1/models/<identifiant>"
+```
+
+Puis dans `.env` : `PBKB_ASR_BASE_URL=http://asr:8000/v1`, `PBKB_ASR_MODEL=<identifiant>`, `PBKB_ASR_API_KEY=none`, et recréer le worker. Si la transcription est trop lente, un modèle `small` va trois à quatre fois plus vite, au prix de la précision.
+
+**Images des vidéos** : `PBKB_VIDEO_VLM_MODEL` désigne un modèle de vision léger (ex. Qwen3-VL-8B dans LM Studio), distinct du modèle d'OCR. Le renseigner suffit à activer la description des images. Sans lui, c'est `PBKB_VLM_MODEL` qui sert, si `PBKB_VLM_USES` contient `videos`.
+
+Tester une vidéo avant la nuit : `docker compose run --rm worker pbkb media-test "/Infos technique/…/video.mp4"` affiche la transcription, les descriptions et les durées, sans rien indexer.
+
 ## Mise à jour
 
 ```bash

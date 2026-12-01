@@ -46,3 +46,20 @@ services:
       - ./data/app:/app/data
     depends_on: [qdrant]
     command: ["pbkb", "night"]
+
+  asr:                      # transcription des vidéos et audios (faster-whisper, processeur seul)
+    # Optionnel : démarré seulement avec COMPOSE_PROFILES=asr dans .env (voir DEPLOIEMENT.md).
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    profiles: [asr]
+    restart: unless-stopped
+    environment:
+      WHISPER__INFERENCE_DEVICE: cpu
+      WHISPER__COMPUTE_TYPE: int8
+      STT_MODEL_TTL: "-1"   # garde le modèle en mémoire (pas de rechargement entre deux vidéos)
+      LOG_LEVEL: info
+    volumes:
+      - asr-models:/home/ubuntu/.cache/huggingface/hub
+    # pas de port publié : seul le worker y accède (http://asr:8000/v1)
+
+volumes:
+  asr-models:

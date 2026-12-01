@@ -55,6 +55,7 @@ class Processors:
     ocr: Callable[[bytes], str] | None = None
     vision: Callable[[bytes, str], str] | None = None  # plans AutoCAD
     video_vision: Callable[[bytes, str], str] | None = None  # images des vidéos (None = comme `vision`)
+    videos: bool = True  # False : aucune description des images des vidéos (seul le son est transcrit)
     transcribe: Callable[[bytes, str], dict] | None = None
     dwg_cmd: str = "dwg2dxf --as r2018 -y -o {output} {input}"
     chunk_size: int = 1200
@@ -71,6 +72,8 @@ class Processors:
 
     @property
     def _video_vision(self):
+        if not self.videos:
+            return None
         return self.video_vision if self.video_vision is not None else self.vision
 
     def caps(self, kind: str) -> str:

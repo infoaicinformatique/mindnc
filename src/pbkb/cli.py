@@ -34,13 +34,13 @@ def night_window(now: dt.datetime, start: str, end: str) -> tuple[dt.datetime, d
     raise AssertionError("unreachable")
 
 
-def cmd_ingest(deadline: float | None = None, morning_summary: bool = False) -> int:
-    svc = get_services()
+def build_processors(svc) -> Processors:
     s = svc.s
-    proc = Processors(
+    return Processors(
         ocr=svc.vlm.ocr_image if svc.vlm and s.vlm_for("ocr") else None,
         vision=svc.vlm.describe_image if svc.vlm and s.vlm_for("plans") else None,
-        video_vision=svc.vlm.describe_image if svc.vlm and s.vlm_for("videos") else None,
+        video_vision=svc.video_vlm.describe_image if svc.video_vision_enabled() else None,
+        videos=svc.video_vision_enabled(),
         transcribe=(lambda audio, name: svc.asr.transcribe(audio, name, s.asr_language)) if svc.asr else None,
         dwg_cmd=s.dwg_converter_cmd, chunk_size=s.chunk_size, overlap=s.chunk_overlap,
         min_native_chars=s.min_native_chars, dpi=s.ocr_dpi, cad_dpi=s.cad_render_dpi,
@@ -48,6 +48,63 @@ def cmd_ingest(deadline: float | None = None, morning_summary: bool = False) -> 
         max_frames=s.video_max_frames, max_file_mb=s.max_file_mb,
         fiche_dirs=s._list(s.fiche_dirs), facts=svc.fact_engine(),
     )
+
+
+def cmd_media_test(path: str, max_frames: int) -> int:
+    """Traite une vidéo ou un audio de Nextcloud sans rien indexer : transcription, images, durées."""
+    import tempfile
+    from pathlib import Path
+
+    from .claude import redact
+    from .media import extract_media
+
+    svc = get_services()
+    s = svc.s
+    proc = build_processors(svc)
+    print(f"Transcription : {svc.asr.model if svc.asr else 'désactivée'}")
+    vlm = svc.video_vlm if svc.video_vision_enabled() else None
+    print(f"Images : {vlm.model if vlm else 'désactivées'}")
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(tmp) / Path(path).name
+        t0 = time.monotonic()
+        svc.nc.download_to(path, local)
+        print(f"Téléchargement : {time.monotonic() - t0:.0f} s")
+        timings = {"asr": 0.0, "vision": 0.0, "images": 0}
+
+        def timed(key, fn):
+            if fn is None:
+                return None
+
+            def run(*a):
+                t = time.monotonic()
+                try:
+                    return fn(*a)
+                finally:
+                    timings[key] += time.monotonic() - t
+                    if key == "vision":
+                        timings["images"] += 1
+            return run
+
+        from .media import probe
+
+        duration = probe(local)[0]
+        pages = extract_media(local, timed("asr", proc.transcribe), timed("vision", proc._video_vision),
+                              s.audio_segment_seconds, s.video_frame_every, max_frames or s.video_max_frames)
+    print(f"Durée du média : {duration / 60:.1f} min")
+    print(f"Transcription : {timings['asr']:.0f} s"
+          + (f" (×{duration / timings['asr']:.1f} temps réel)" if timings["asr"] else ""))
+    if timings["images"]:
+        print(f"Images : {timings['images']} décrites en {timings['vision']:.0f} s "
+              f"({timings['vision'] / timings['images']:.1f} s par image)")
+    for pg in pages:
+        print(f"\n--- {pg.loc or pg.number} [{pg.method}]\n{redact(pg.text)[0][:600]}")
+    return 0 if pages else 1
+
+
+def cmd_ingest(deadline: float | None = None, morning_summary: bool = False) -> int:
+    svc = get_services()
+    s = svc.s
+    proc = build_processors(svc)
     from .index_status import StatusWriter
 
     rep = run_ingest(svc.nc, svc.store, svc.embedder, svc.acl(), State("data/state.json"), s.roots, proc, deadline,
@@ -138,6 +195,8 @@ def cmd_check() -> int:
          f"{svc.s.claude_excluded_paths or '—'} / groupes {svc.s.claude_excluded_groups or '—'}"
          if svc.s.claude_enabled else "désactivé (PBKB_CLAUDE_ENABLED=false)")
     step("Transcription", lambda: svc.asr.model if svc.asr else "désactivée (PBKB_ASR_MODEL vide)")
+    step("Images des vidéos", lambda: svc.video_vlm.model if svc.video_vision_enabled()
+         else "désactivées (PBKB_VIDEO_VLM_MODEL vide et « videos » absent de PBKB_VLM_USES)")
     step("ffmpeg", lambda: shutil.which("ffmpeg") or _fail("introuvable"))
     dwg_bin = svc.s.dwg_converter_cmd.split()[0]
     step("Convertisseur DWG", lambda: shutil.which(dwg_bin) or _fail(f"introuvable : {dwg_bin}"))
@@ -165,6 +224,9 @@ def main(argv: list[str] | None = None) -> None:
     fb.add_argument("equipement")
     fb.add_argument("--deposer", action="store_true", help="déposer le brouillon dans <fiches>/_Brouillons sur Nextcloud")
     sub.add_parser("contradictions", help="lister les contradictions ouvertes")
+    mt = sub.add_parser("media-test", help="tester la transcription et la vision sur une vidéo (sans indexer)")
+    mt.add_argument("path", help="chemin Nextcloud de la vidéo ou de l'audio")
+    mt.add_argument("--images", type=int, default=0, help="nombre maximal d'images décrites (défaut : réglage)")
     args = p.parse_args(argv)
 
     if args.cmd == "serve":
@@ -201,6 +263,8 @@ def main(argv: list[str] | None = None) -> None:
             name = re.sub(r"[^\w .-]+", "_", args.equipement).strip() or "fiche"
             svc.nc.upload(f"{folder}/{name}.md", text.encode())
             print(f"Déposé dans {folder}/{name}.md")
+    elif args.cmd == "media-test":
+        sys.exit(cmd_media_test(args.path, args.images))
     elif args.cmd == "contradictions":
         import json as _json
 
