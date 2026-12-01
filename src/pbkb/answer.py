@@ -61,7 +61,7 @@ NOTE = {"ocr": " (OCR)", "vision": " (lu par le modèle de vision)", "transcript
         "fiche": " (FICHE VALIDÉE)", "brouillon": " (fiche brouillon, non validée)"}
 CHECK = {"ocr": " (OCR — à vérifier)", "vision": " (lecture visuelle — à vérifier)",
          "transcript": " (transcription — à vérifier)", "fiche": " (fiche validée)",
-         "brouillon": " (fiche brouillon)"}
+         "brouillon": " (fiche brouillon)", "dwg-texte": " (textes du plan, lecture simplifiée)"}
 
 
 def format_context(hits: list[Hit]) -> str:

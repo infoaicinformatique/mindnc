@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable
 
 from .acl import Acl
-from .cad import dwg_to_dxf, extract_dxf
+from .cad import extract_dwg, dwg_to_dxf, extract_dxf
 from .extract import Page, chunk_pages, extract_pdf
 from .fiches import fiche_facts, fiche_pages, parse_fiche
 from .media import AUDIO_EXT, VIDEO_EXT, DeadlineReached, extract_media
@@ -53,7 +53,8 @@ def kind_of(path: str, fiche_dirs: list[str] = ()) -> str | None:
 class Processors:
     """Traitements disponibles (None = désactivé) et réglages."""
     ocr: Callable[[bytes], str] | None = None
-    vision: Callable[[bytes, str], str] | None = None
+    vision: Callable[[bytes, str], str] | None = None  # plans AutoCAD
+    video_vision: Callable[[bytes, str], str] | None = None  # images des vidéos (None = comme `vision`)
     transcribe: Callable[[bytes, str], dict] | None = None
     dwg_cmd: str = "dwg2dxf --as r2018 -y -o {output} {input}"
     chunk_size: int = 1200
@@ -68,10 +69,14 @@ class Processors:
     fiche_dirs: list[str] = field(default_factory=list)  # dossiers des fiches Markdown validées
     facts: FactEngine | None = None  # relevé des valeurs, vote majoritaire, contradictions
 
+    @property
+    def _video_vision(self):
+        return self.video_vision if self.video_vision is not None else self.vision
+
     def caps(self, kind: str) -> str:
         """Signature des traitements actifs pour ce type : si elle change, le fichier est retraité."""
         have = {"fiche": [], "pdf": [("ocr", self.ocr)], "office": [], "cad": [("vision", self.vision)],
-                "media": [("asr", self.transcribe), ("vision", self.vision)]}[kind]
+                "media": [("asr", self.transcribe), ("vision", self._video_vision)]}[kind]
         have = have + [("faits", self.facts)]
         return ",".join(n for n, f in have if f is not None)
 
@@ -135,14 +140,26 @@ def extract_file(kind: str, local: Path, proc: Processors, deadline_check: Calla
     if kind == "pdf":
         return extract_pdf(local.read_bytes(), proc.ocr, proc.min_native_chars, proc.dpi)
     if kind == "cad":
-        dxf = local
         if local.suffix.lower() == ".dwg":
             out_dir = local.parent / "dxf"  # dossier distinct (ODA File Converter l'exige)
             out_dir.mkdir(exist_ok=True)
-            dxf = dwg_to_dxf(local, out_dir, proc.dwg_cmd)
-        return extract_dxf(dxf, proc.vision, proc.cad_dpi)
-    return extract_media(local, proc.transcribe, proc.vision, proc.segment_seconds, proc.frame_every,
+            return extract_dwg(local, out_dir, proc.dwg_cmd, proc.vision, proc.cad_dpi)
+        return extract_dxf(local, proc.vision, proc.cad_dpi)
+    return extract_media(local, proc.transcribe, proc._video_vision, proc.segment_seconds, proc.frame_every,
                          proc.max_frames, deadline_check)
+
+
+def _only_ocr_added(kind: str, old_caps: str, new_caps: str) -> bool:
+    """Seul l'OCR a été ajouté pour un PDF : inutile de tout réindexer si le fichier n'a aucune page scannée."""
+    old, new = set(filter(None, old_caps.split(","))), set(filter(None, new_caps.split(",")))
+    return kind == "pdf" and new - old == {"ocr"} and old <= new
+
+
+def _has_scanned_pages(local: Path, min_native_chars: int) -> bool:
+    import pymupdf
+
+    with pymupdf.open(local) as doc:
+        return any(len(page.get_text().strip()) < min_native_chars for page in doc)
 
 
 def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: Acl, state: State,
@@ -180,6 +197,23 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
         groups = acl.groups_for(f.path)
         caps = proc.caps(kind)
         known = state.files.get(fid)
+        if (known and known["etag"] == f.etag and known.get("caps", caps) != caps
+                and _only_ocr_added(kind, known.get("caps", ""), caps)):
+            # OCR nouvellement activé : on ne retraite que les PDF qui ont des pages scannées
+            try:
+                scanned = known["skipped"] > 0 if "skipped" in known else None
+                if scanned is None:
+                    with tempfile.TemporaryDirectory(prefix="pbkb-") as tmp:
+                        local = Path(tmp) / Path(f.path).name
+                        nc.download_to(f.path, local)
+                        scanned = _has_scanned_pages(local, proc.min_native_chars)
+                if not scanned:
+                    known["caps"] = caps
+                    state.save()
+                    rep.unchanged += 1
+                    continue
+            except Exception:
+                log.exception("contrôle des pages scannées impossible, fichier retraité : %s", f.path)
         if known and known["etag"] == f.etag and known.get("caps", caps) == caps:
             if known.get("groups") != groups or known.get("path") != f.path:
                 store.set_groups(fid, groups)
@@ -220,7 +254,8 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
                                                  official=kind == "fiche" and pages[0].method == "fiche")
                 rep.fact_status.update(counts)
             state.files[fid] = {"etag": f.etag, "path": f.path, "groups": groups, "kind": kind, "caps": caps,
-                                "chunks": len(chunks), "pages": len(pages)}
+                                "chunks": len(chunks), "pages": len(pages),
+                                "skipped": sum(1 for p in pages if p.method == "skipped")}
             state.save()
             rep.indexed += 1
             rep.by_kind[kind] += 1

@@ -98,6 +98,12 @@ Chaque note est un fichier Markdown, `PBKB_MEMORY_DIR/<prenom.nom>.md`, dans l'e
 
 À savoir (RGPD) : le compte de service et les administrateurs Nextcloud peuvent lire ces notes. Il faut en informer les utilisateurs.
 
+## Activer la lecture des scans (OCR) après coup
+
+Avec `PBKB_VLM_MODEL` renseigné et `PBKB_VLM_USES=ocr`, seule la lecture des pages scannées est activée. À l'indexation suivante, seuls les PDF qui ont des pages scannées sont retraités. Les autres sont simplement marqués comme vérifiés : un contrôle rapide du fichier, sans recalcul des passages. Comptez quelques secondes par page scannée.
+
+Les plans AutoCAD que la conversion DXF ne permet pas de relire sont repris avec la conversion « minimale » de LibreDWG (`-m`), puis, en dernier recours, par lecture directe de leurs textes (`dwgread -O JSON`). Leurs sources sont alors signalées « textes du plan, lecture simplifiée ».
+
 ## Mise à jour
 
 ```bash

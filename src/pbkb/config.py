@@ -64,6 +64,20 @@ class Settings(BaseSettings):
     vlm_base_url: str = "http://rtx5090:8000/v1"
     vlm_api_key: str = "local"
     vlm_model: str = ""
+    # Usages du modèle de vision : ocr (pages scannées), plans (description des plans AutoCAD),
+    # videos (images des vidéos). Ex. « ocr » pour ne lire que les scans.
+    vlm_uses: str = "ocr,plans,videos"
+    vlm_max_tokens: int = 4096
+    vlm_extra_json: str = ""  # comme PBKB_LLM_EXTRA_JSON (vide = mêmes paramètres que le modèle de réponse)
+
+    @property
+    def vlm_extra(self) -> dict:
+        import json
+
+        return json.loads(self.vlm_extra_json) if self.vlm_extra_json.strip() else self.llm_extra
+
+    def vlm_for(self, use: str) -> bool:
+        return use in {u.strip() for u in self.vlm_uses.split(",")}
 
     # Transcription audio/vidéo (Whisper ou Voxtral via vLLM ; vide = transcription désactivée)
     asr_base_url: str = "http://rtx5090:8002/v1"

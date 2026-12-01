@@ -53,8 +53,13 @@ def dwg_to_dxf(dwg: Path, out_dir: Path, command: str, timeout: int = 900) -> Pa
     return out
 
 
+def _safe(s: str) -> str:
+    """Retire les caractères impossibles à encoder (octets mal décodés dans certains DXF)."""
+    return str(s).encode("utf-8", "replace").decode("utf-8")
+
+
 def _clean(s: str) -> str:
-    return " ".join(str(s).split())
+    return " ".join(_safe(s).split())
 
 
 def _fmt(v: float) -> str:
@@ -67,7 +72,7 @@ def _load(path: Path):
 
     try:
         return ezdxf.readfile(path)
-    except ezdxf.DXFStructureError:
+    except Exception:  # structure invalide, encodage, attribut inconnu… : mode réparation
         doc, auditor = recover.readfile(path)
         log.warning("DXF réparé (%d erreurs) : %s", len(auditor.errors), path.name)
         return doc
@@ -155,7 +160,7 @@ def extract_dxf(path: Path, vision: Callable[[bytes, str], str] | None = None, d
     units = INSUNITS.get(int(doc.header.get("$INSUNITS", 0) or 0), "")
     pages: list[Page] = []
     layouts = [doc.modelspace()] + [doc.layouts.get(n) for n in doc.layouts.names_in_taborder() if n != "Model"]
-    layers = sorted(l.dxf.name for l in doc.layers)
+    layers = sorted(_clean(l.dxf.name) for l in doc.layers if l.dxf.get("name"))
     n = 0
     rendered = []
     for lay in layouts:
@@ -169,7 +174,7 @@ def extract_dxf(path: Path, vision: Callable[[bytes, str], str] | None = None, d
         head = f"Plan AutoCAD — {name}" + (f" — unités : {units}" if units else "")
         if n == 1 and layers:
             head += "\nCalques : " + ", ".join(layers[:200])
-        pages.append(Page(n, head + "\n\n" + body, "dxf", name))
+        pages.append(Page(n, _safe(head + "\n\n" + body), "dxf", name))
         rendered.append((lay, name))
     if vision is not None:
         for lay, name in rendered:
@@ -183,3 +188,74 @@ def extract_dxf(path: Path, vision: Callable[[bytes, str], str] | None = None, d
                 n += 1
                 pages.append(Page(n, f"Description visuelle — {name}\n{desc}", "vision", f"{name}, vue", image=png))
     return pages
+
+
+# --------------------------------------------------------------------- DWG : conversions de repli
+
+_TEXT_KEYS = ("text_value", "text", "default_value", "tag", "prompt")
+
+
+def dwg_texts(dwg: Path, timeout: int = 600, max_chars: int = 400_000) -> list[str]:
+    """Textes d'un DWG lus directement par LibreDWG (dwgread -O JSON), sans passer par le DXF.
+
+    Dernier recours pour les plans que la conversion DXF ne permet pas de relire : on perd la
+    structure (présentations, cotes calculées) mais on garde les textes, étiquettes et attributs.
+    """
+    import json
+
+    out = dwg.with_suffix(".json")
+    try:
+        subprocess.run(["dwgread", "-O", "JSON", "-o", str(out), str(dwg)], capture_output=True, timeout=timeout)
+    except (FileNotFoundError, subprocess.TimeoutExpired) as e:
+        raise ConversionError(f"lecture DWG directe impossible : {e}") from e
+    if not out.exists() or out.stat().st_size == 0:
+        raise ConversionError("lecture DWG directe en échec")
+    data = json.loads(out.read_bytes().decode("utf-8", errors="replace"))
+    seen, texts, total = set(), [], 0
+
+    def walk(o) -> None:
+        nonlocal total
+        if total >= max_chars:
+            return
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k in _TEXT_KEYS and isinstance(v, str):
+                    t = _clean(v.replace("\\P", " "))
+                    if len(t) >= 2 and t not in seen:
+                        seen.add(t)
+                        texts.append(t)
+                        total += len(t) + 1
+                else:
+                    walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(data)
+    return texts
+
+
+def extract_dwg(dwg: Path, out_dir: Path, command: str, vision: Callable[[bytes, str], str] | None = None,
+                dpi: int = 150) -> list[Page]:
+    """DWG → pages. Trois essais : conversion DXF normale, conversion « minimale » de LibreDWG
+    (-m, plus tolérante), puis lecture directe des textes du DWG."""
+    errors = []
+    attempts = [command]
+    args = shlex.split(command)
+    if args and Path(args[0]).name == "dwg2dxf" and "-m" not in args:
+        program, _, rest = command.strip().partition(" ")
+        attempts.append(f"{program} -m {rest}".strip())
+    for cmd in attempts:
+        try:
+            for old in out_dir.glob("*.dxf"):
+                old.unlink()
+            return extract_dxf(dwg_to_dxf(dwg, out_dir, cmd), vision, dpi)
+        except Exception as e:
+            errors.append(f"{type(e).__name__}: {e}"[:200])
+    texts = dwg_texts(dwg)
+    if not texts:
+        raise ConversionError("plan illisible : " + " | ".join(errors))
+    log.warning("plan lu en mode texte seul (%s) : %s", errors[-1][:120], dwg.name)
+    return [Page(1, _safe("Plan AutoCAD — textes du dessin (lecture simplifiée)\n\n" + "\n".join(texts)),
+                 "dwg-texte", "textes du plan")]
+

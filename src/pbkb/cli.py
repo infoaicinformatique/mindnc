@@ -38,8 +38,9 @@ def cmd_ingest(deadline: float | None = None, morning_summary: bool = False) -> 
     svc = get_services()
     s = svc.s
     proc = Processors(
-        ocr=svc.vlm.ocr_image if svc.vlm else None,
-        vision=svc.vlm.describe_image if svc.vlm else None,
+        ocr=svc.vlm.ocr_image if svc.vlm and s.vlm_for("ocr") else None,
+        vision=svc.vlm.describe_image if svc.vlm and s.vlm_for("plans") else None,
+        video_vision=svc.vlm.describe_image if svc.vlm and s.vlm_for("videos") else None,
         transcribe=(lambda audio, name: svc.asr.transcribe(audio, name, s.asr_language)) if svc.asr else None,
         dwg_cmd=s.dwg_converter_cmd, chunk_size=s.chunk_size, overlap=s.chunk_overlap,
         min_native_chars=s.min_native_chars, dpi=s.ocr_dpi, cad_dpi=s.cad_render_dpi,

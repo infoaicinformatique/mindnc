@@ -73,11 +73,18 @@ def describe(groups: list[str], data_dir: str | Path = "data") -> str:
     except (OSError, ValueError):
         files = {}
     allowed = set(groups)
-    mine = [f for f in files.values() if set(f.get("groups") or []) & allowed]
+    visible = [f for f in files.values() if set(f.get("groups") or []) & allowed]
+    # interrogeables = au moins un passage indexé (les scans sans OCR et les vidéos sans transcription n'en ont pas)
+    mine = [f for f in visible if int(f.get("chunks") or 0) > 0]
+    empty = Counter(f.get("kind", "?") for f in visible if int(f.get("chunks") or 0) == 0)
     kinds = Counter(f.get("kind", "?") for f in mine)
     detail = ", ".join(f"{n} {KIND_LABEL.get(k, k)}" for k, n in kinds.most_common())
     lines = ["**État de la base de connaissances**", "",
              f"Documents que vous pouvez interroger : **{len(mine)}**" + (f" ({detail})" if detail else "")]
+    if empty:
+        lines.append("Sans texte exploitable pour l'instant : " + ", ".join(
+            f"{n} {KIND_LABEL.get(k, k)}" for k, n in empty.most_common())
+            + " (scans sans lecture OCR, vidéos sans transcription).")
 
     status = None
     try:
