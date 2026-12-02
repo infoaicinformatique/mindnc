@@ -166,6 +166,46 @@ def _fail(msg: str):
     raise RuntimeError(msg)
 
 
+def llm_probe(llm) -> str:
+    """Vrai appel au modèle de réponse, avec le budget de jetons réel : un modèle qui réfléchit
+    (Qwen3…) épuiserait un petit budget avant de répondre, ce qui donnait une fausse alerte."""
+    t = time.monotonic()
+    text = llm.chat([{"role": "user", "content": "Réponds uniquement par le mot OK."}])
+    if not (text or "").strip():
+        _fail(f"{llm.model} : réponse vide (budget PBKB_LLM_MAX_TOKENS={llm.max_tokens} épuisé par la réflexion ?)")
+    return f"{llm.model} : « {text.strip()[:40]} » en {time.monotonic() - t:.1f} s"
+
+
+def _minor(version: str) -> tuple[int, int]:
+    parts = (version.lstrip("v").split(".") + ["0", "0"])[:2]
+    return int(parts[0]), int(parts[1])
+
+
+def qdrant_probe(url: str, client_version: str, exists: bool) -> str:
+    """Version du serveur Qdrant et compatibilité avec le client installé (même majeure, écart
+    de mineure au plus 1, comme l'exige qdrant-client)."""
+    if url == ":memory:":
+        return f"en mémoire, collection présente : {exists}"
+    server = httpx.get(url.rstrip("/") + "/", timeout=10).json().get("version", "?")
+    s, c = _minor(server), _minor(client_version)
+    msg = f"serveur {server}, client {client_version}, collection présente : {exists}"
+    if s[0] != c[0] or abs(s[1] - c[1]) > 1:
+        _fail(msg + " — versions incompatibles : reconstruire l'image (pyproject fixe le client)")
+    return msg
+
+
+def asr_probe(asr) -> str:
+    """Le modèle de transcription doit être installé sur le serveur (Speaches l'exige)."""
+    try:
+        r = asr.http.get(f"{asr.base}/models", headers=asr.headers, timeout=10)
+        ids = {m.get("id") for m in r.json().get("data", [])} if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError):
+        ids = None
+    if ids is not None and asr.model not in ids:
+        _fail(f"{asr.model} absent du serveur de transcription (installés : {', '.join(sorted(filter(None, ids))) or 'aucun'})")
+    return asr.model + ("" if ids is not None else " (liste des modèles indisponible, non vérifié)")
+
+
 def cmd_check() -> int:
     """Vérifie les connexions (Nextcloud, Qdrant, modèles) avant la mise en service."""
     svc = get_services()
@@ -182,9 +222,11 @@ def cmd_check() -> int:
     step("Droits (acl.yaml)", lambda: f"{len(svc.acl().rules)} règles")
     step("Nextcloud WebDAV", lambda: ", ".join(f"{r} → {len(svc.nc.walk(r))} fichiers" for r in svc.s.roots))
     step("Nextcloud groupes", lambda: f"{svc.s.nextcloud_user} ∈ {svc.nc.user_groups(svc.s.nextcloud_user)}")
-    step("Qdrant", lambda: f"collection présente : {svc.store.exists()}")
+    from importlib.metadata import version as _version
+
+    step("Qdrant", lambda: qdrant_probe(svc.s.qdrant_url, _version("qdrant-client"), svc.store.exists()))
     step("Embeddings", lambda: f"dimension {len(svc.embedder.embed(['test'])[0])}")
-    step("LLM", lambda: svc.llm.chat([{'role': 'user', 'content': 'Réponds juste OK.'}], max_tokens=10))
+    step("LLM", lambda: llm_probe(svc.llm))
     step("Matrix", lambda: f"{svc.s.matrix_user_id} via {svc.s.matrix_homeserver} — "
                            + httpx.get(svc.s.matrix_homeserver.rstrip("/") + "/_matrix/client/versions",
                                        timeout=10).json()["versions"][-1])
@@ -194,7 +236,7 @@ def cmd_check() -> int:
     step("Claude (questions complexes)", lambda: f"{svc.s.claude_model}, extraits exclus : "
          f"{svc.s.claude_excluded_paths or '—'} / groupes {svc.s.claude_excluded_groups or '—'}"
          if svc.s.claude_enabled else "désactivé (PBKB_CLAUDE_ENABLED=false)")
-    step("Transcription", lambda: svc.asr.model if svc.asr else "désactivée (PBKB_ASR_MODEL vide)")
+    step("Transcription", lambda: asr_probe(svc.asr) if svc.asr else "désactivée (PBKB_ASR_MODEL vide)")
     step("Images des vidéos", lambda: svc.video_vlm.model if svc.video_vision_enabled()
          else "désactivées (PBKB_VIDEO_VLM_MODEL vide et « videos » absent de PBKB_VLM_USES)")
     step("ffmpeg", lambda: shutil.which("ffmpeg") or _fail("introuvable"))
