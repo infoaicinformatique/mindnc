@@ -1,4 +1,4 @@
-# Déploiement sur la VM d'Hermès
+# Déploiement sur la VM d'Atlas
 
 L'installation se fait en deux temps. D'abord, ce qui se prépare **hors de la VM** (Nextcloud, Synapse, modèles) ; ensuite, le script `deploy/installer.sh` **sur la VM**. Il vérifie tout avant de démarrer quoi que ce soit.
 
@@ -15,10 +15,10 @@ L'installation se fait en deux temps. D'abord, ce qui se prépare **hors de la V
 - [x] Domaine des comptes du chat : `@prenom:matrix.pbcannes.org` (vérifié sur le serveur, `server_name` de Synapse). C'est le domaine de `PBKB_MATRIX_USER_ID` et de `PBKB_SUMMARY_ROOM`.
 - [ ] Créer le compte du bot :
   ```bash
-  register_new_matrix_user -c /data/homeserver.yaml -u hermes --no-admin http://localhost:8008
+  register_new_matrix_user -c /data/homeserver.yaml -u atlas --no-admin http://localhost:8008
   ```
   Si Synapse refuse les mots de passe (connexion Nextcloud seule), générer un jeton avec l'API admin (voir README).
-- [ ] Créer le salon **#base-connaissances** pour le résumé du matin et y inviter `@hermes`.
+- [ ] Créer le salon **#base-connaissances** pour le résumé du matin et y inviter `@atlas`.
 
 ### Modèles (serveurs GPU)
 - [ ] Sur la RTX PRO 4500, servir le **modèle de réponse** et les **embeddings** avec vLLM, en API compatible OpenAI. Exemples :
@@ -30,7 +30,7 @@ L'installation se fait en deux temps. D'abord, ce qui se prépare **hors de la V
   ```
 - [ ] Optionnel, sur les 5090 : un modèle de **vision** (OCR, plans, vidéos) et un modèle de **transcription** (Whisper ou Voxtral).
 - [ ] Optionnel, sur l'EPYC : le **modèle de nuit** (llama.cpp `--api`), pour le relevé des valeurs.
-- [ ] Vérifier que la VM d'Hermès atteint ces adresses. Le script le teste de toute façon.
+- [ ] Vérifier que la VM d'Atlas atteint ces adresses. Le script le teste de toute façon.
 
 ### Optionnel
 - [ ] Une **clé API Anthropic** pour les questions complexes (`PBKB_CLAUDE_ENABLED=true`).
@@ -69,7 +69,7 @@ Le script :
    ```bash
    docker compose run --rm api pbkb ask "Hauteur sous plafond du salon Croisette ?" --user jdupont
    ```
-3. **Test dans le chat** : écrire en privé à `@hermes:matrix.pbcannes.org`.
+3. **Test dans le chat** : écrire en privé à `@atlas:matrix.pbcannes.org`.
 4. **Hermes Agent**, optionnel : créer un jeton, puis compléter `~/.hermes/config.yaml` avec `deploy/hermes-config.yaml`.
    ```bash
    docker compose run --rm api pbkb mcp-token --name hermes --groups kb-technique
@@ -89,9 +89,9 @@ Avec un annuaire AD, l'identifiant interne Nextcloud est l'objectGUID (`occ ldap
 
 ## Mémoire par utilisateur (optionnelle)
 
-`PBKB_MEMORY_ENABLED=true` donne à Hermès une mémoire **par personne** :
+`PBKB_MEMORY_ENABLED=true` donne à Atlas une mémoire **par personne** :
 
-- **« À retenir »** contient uniquement ce que la personne demande (« Hermès, retiens que je gère le site Croisette »). Les commandes sont « ma mémoire », « oublie … », « oublie tout » et « nouveau sujet ».
+- **« À retenir »** contient uniquement ce que la personne demande (« Atlas, retiens que je gère le site Croisette »). Les commandes sont « ma mémoire », « oublie … », « oublie tout » et « nouveau sujet ».
 - **« Conversation en cours »** contient ses dernières questions, qui permettent de comprendre « et pour le Riviera ? ». Elle est oubliée après `PBKB_MEMORY_TTL_MINUTES`, et elle est propre à un salon. Elle est effacée si les groupes de la personne changent.
 
 Chaque note est un fichier Markdown, `PBKB_MEMORY_DIR/<prenom.nom>.md`, dans l'espace du compte de service. Il n'est partagé (modifiable par défaut) qu'avec la personne, lisible dans Nextcloud ou dans Obsidian. Le bot choisit la note d'après le compte Matrix, et ignore une note dont l'`uid` n'est pas celui de la personne. **La note ne contient jamais de réponse ni d'extrait de document** : elle sert à reformuler la question, et la réponse reste construite à partir des seuls documents autorisés. Les préférences ne sont jamais transmises à Claude. `PBKB_MEMORY_GROUPS` limite la mémoire à certains groupes.
@@ -122,6 +122,15 @@ Puis dans `.env` : `PBKB_ASR_BASE_URL=http://asr:8000/v1`, `PBKB_ASR_MODEL=<iden
 **Images des vidéos** : `PBKB_VIDEO_VLM_MODEL` désigne un modèle de vision léger (ex. Qwen3-VL-8B dans LM Studio), distinct du modèle d'OCR. Le renseigner suffit à activer la description des images. Sans lui, c'est `PBKB_VLM_MODEL` qui sert, si `PBKB_VLM_USES` contient `videos`.
 
 Tester une vidéo avant la nuit : `docker compose run --rm worker pbkb media-test "/Infos technique/…/video.mp4"` affiche la transcription, les descriptions et les durées, sans rien indexer.
+
+## Changer le compte du bot (ex. @hermes → @atlas)
+
+Matrix ne permet pas de renommer un compte : on en crée un nouveau.
+
+1. Créer le compte sur Synapse : `docker exec -it <conteneur synapse> register_new_matrix_user -c /data/homeserver.yaml -u atlas --no-admin http://localhost:8008`
+2. Dans `.env` : `PBKB_MATRIX_USER_ID=@atlas:…`, `PBKB_MATRIX_PASSWORD=…`, `PBKB_MATRIX_BOT_NAMES=Atlas`, `PBKB_MATRIX_DISPLAY_NAME=Atlas`, puis recréer le bot. L'ancienne session est mise de côté automatiquement (`credentials-@hermes….json`) et le bot applique son nom affiché.
+3. Inviter le nouveau compte dans les salons (dont le salon de supervision) ; il accepte seul les invitations du serveur. Prévenir les utilisateurs de rouvrir leur conversation privée.
+4. Une fois la bascule vérifiée, désactiver l'ancien compte (API admin Synapse, `deactivate`).
 
 ## Mise à jour
 

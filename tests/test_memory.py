@@ -4,7 +4,7 @@ from pbkb.matrixbot import Brain, Incoming, UserResolver
 from pbkb.memory import MemoryService, file_name, parse, render, Note
 
 SERVER = "pbcannes.org"
-BOT = "@hermes:pbcannes.org"
+BOT = "@atlas:pbcannes.org"
 JEAN, MARIE = "@jean.dupont:pbcannes.org", "@marie.martin:pbcannes.org"
 GUID_J, GUID_M = "GUID-JEAN", "GUID-MARIE"
 
@@ -36,7 +36,7 @@ class Clock:
 
 def service(chat=None, groups=None):
     b, clock = FakeBackend(), Clock()
-    return MemoryService(b, "/Mémoires Hermès", chat=chat, ttl_minutes=30, groups=groups, now=clock), b, clock
+    return MemoryService(b, "/Mémoires Atlas", chat=chat, ttl_minutes=30, groups=groups, now=clock), b, clock
 
 
 def test_file_name_and_roundtrip():
@@ -51,7 +51,7 @@ def test_file_name_and_roundtrip():
 def test_retiens_oublie_et_partage_unique():
     mem, b, _ = service()
     assert "C'est noté" in mem.command(JEAN, GUID_J, "retiens que je m'occupe du site Croisette")
-    path = "/Mémoires Hermès/jean.dupont.md"
+    path = "/Mémoires Atlas/jean.dupont.md"
     assert "site Croisette" in b.files[path]
     assert b.shares == [(path, GUID_J, 3)]  # partagée avec Jean seul, modifiable
     mem.command(JEAN, GUID_J, "retiens : réponses courtes")
@@ -87,7 +87,7 @@ def test_conversation_reformulee_puis_oubliee():
     # Marie n'hérite jamais de la conversation de Jean
     assert mem.prepare(MARIE, GUID_M, "!r", g, "Et pour le Riviera ?")[0] == "Et pour le Riviera ?"
     # la note ne contient que des questions, aucune réponse ni extrait
-    assert "4,20" not in b.files["/Mémoires Hermès/jean.dupont.md"]
+    assert "4,20" not in b.files["/Mémoires Atlas/jean.dupont.md"]
 
 
 def test_brain_avec_memoire():
@@ -101,7 +101,7 @@ def test_brain_avec_memoire():
     resolver = UserResolver(SERVER)
     resolver.uid = lambda mxid: {JEAN: GUID_J, MARIE: GUID_M}.get(mxid)
     groups = {GUID_J: ["Technique"], GUID_M: ["Salle"]}
-    brain = Brain(BOT, ["Hermès"], resolver, lambda uid: groups[uid], ask, memory=mem)
+    brain = Brain(BOT, ["Atlas"], resolver, lambda uid: groups[uid], ask, memory=mem)
     msg = lambda body, sender=JEAN: Incoming("!r:pbcannes.org", "$e", sender, body, True, [])  # noqa: E731
 
     assert "C'est noté" in brain.reply(msg("retiens que je gère le site Croisette"))
@@ -111,7 +111,7 @@ def test_brain_avec_memoire():
     assert r.startswith("_Compris : « Quelle est la hauteur sous plafond du salon Riviera ? »_")
     # Marie n'est pas dans le groupe Technique : pas de mémoire, question transmise telle quelle
     assert brain.reply(msg("retiens que x", MARIE)) == "réponse [1]" and asked[-1] == ("retiens que x", GUID_M, "")
-    assert "/Mémoires Hermès/marie.martin.md" not in b.files
+    assert "/Mémoires Atlas/marie.martin.md" not in b.files
 
 
 def test_brain_memoire_en_panne_repond_quand_meme():
@@ -129,6 +129,6 @@ def test_brain_memoire_en_panne_repond_quand_meme():
             raise RuntimeError("Nextcloud indisponible")
 
     resolver = UserResolver(SERVER)
-    brain = Brain(BOT, ["Hermès"], resolver, lambda uid: ["Technique"],
+    brain = Brain(BOT, ["Atlas"], resolver, lambda uid: ["Technique"],
                   lambda q, g, uid, notify, user_context="": f"R:{q}", memory=Broken())
     assert brain.reply(Incoming("!r:pbcannes.org", "$e", JEAN, "Hauteur ?", True, [])) == "R:Hauteur ?"

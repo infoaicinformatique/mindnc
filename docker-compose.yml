@@ -1,4 +1,4 @@
-# Base de connaissances IA Palm Beach — à déployer sur le serveur EPYC (VM d'Hermès).
+# Base de connaissances IA Palm Beach — à déployer sur le serveur EPYC (VM d'Atlas).
 # Services : bot Matrix (chat PBCAN), serveur MCP (Hermes Agent), indexation de nuit, Qdrant.
 # Les modèles (vLLM) tournent à part : 4500 pour la réponse et les embeddings, 5090 pour l'OCR.
 services:
@@ -23,7 +23,7 @@ services:
     depends_on: [qdrant]
     command: ["pbkb", "serve", "--port", "8080"]
 
-  bot:                      # bot Matrix « Hermès » dans le chat PBCAN
+  bot:                      # bot Matrix « Atlas » dans le chat PBCAN
     build: .
     restart: unless-stopped
     env_file: .env

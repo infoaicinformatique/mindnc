@@ -252,7 +252,7 @@ def main(argv: list[str] | None = None) -> None:
     sv = sub.add_parser("serve", help="serveur MCP (Hermes Agent)")
     sv.add_argument("--host", default="0.0.0.0")
     sv.add_argument("--port", type=int, default=8080)
-    sub.add_parser("bot", help="bot Matrix Hermès (chat PBCAN)")
+    sub.add_parser("bot", help="bot Matrix Atlas (chat PBCAN)")
     sub.add_parser("ingest", help="indexation immédiate (sans limite horaire)")
     sub.add_parser("night", help="indexation automatique dans le créneau de nuit")
     a = sub.add_parser("ask", help="poser une question en ligne de commande")

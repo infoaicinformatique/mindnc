@@ -45,7 +45,7 @@ def test_describe_sans_fichier_de_progression(tmp_path):
 
 def test_brain_commande_etat_index():
     seen = []
-    brain = Brain("@hermes:s", ["Hermès"], UserResolver("s"), lambda uid: ["Technique"],
+    brain = Brain("@atlas:s", ["Atlas"], UserResolver("s"), lambda uid: ["Technique"],
                   lambda *a, **k: "question", index_status=lambda g: seen.append(g) or "ÉTAT")
     msg = lambda b: Incoming("!r:s", "$e", "@jean:s", b, True, [])  # noqa: E731
     assert brain.reply(msg("état de l'index")) == "ÉTAT" and seen == [["Technique"]]

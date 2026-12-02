@@ -3,7 +3,7 @@
 La note vit dans l'espace du compte de service (PBKB_MEMORY_DIR) et n'est partagée qu'avec la
 personne concernée. Elle contient deux parties :
 
-- « À retenir » : uniquement ce que la personne a demandé de mémoriser (« Hermès, retiens que… ») ;
+- « À retenir » : uniquement ce que la personne a demandé de mémoriser (« Atlas, retiens que… ») ;
 - « Conversation en cours » : ses dernières questions, reformulées, oubliées après
   PBKB_MEMORY_TTL_MINUTES d'inactivité, propres à un salon, effacées si ses groupes changent.
 
@@ -116,9 +116,9 @@ def render(note: Note, now: dt.datetime) -> str:
             "salon": note.room, "conversation_maj": note.conversation_at.isoformat(timespec="seconds")
             if note.conversation_at else "", "groupes": note.groups_hash}
     lines = ["---", yaml.safe_dump(meta, allow_unicode=True, sort_keys=False).strip(), "---", "",
-             f"# Mémoire d'Hermès : {note.user}", "",
+             f"# Mémoire d'Atlas : {note.user}", "",
              "_Cette note n'est partagée qu'avec vous. Vous pouvez la modifier ou l'effacer. Elle ne contient "
-             "jamais d'extrait de document. Dites « Hermès, retiens que… » ou « Hermès, oublie… »._", "",
+             "jamais d'extrait de document. Dites « Atlas, retiens que… » ou « Atlas, oublie… »._", "",
              H_RETENIR, ""]
     lines += [f"- {x}" for x in note.retenir] or ["_(rien pour l'instant)_"]
     lines += ["", H_CONVERSATION, "", f"_Oubliée après une période d'inactivité._", ""]
@@ -221,7 +221,7 @@ class MemoryService:
         if low in {"ma mémoire", "ma memoire", "que sais-tu de moi", "qu'as-tu retenu", "qu’as-tu retenu"}:
             note = self.load(mxid, uid)
             if note is None or not note.exists or not (note.retenir or note.conversation):
-                return "Je n'ai rien retenu sur vous. Dites « Hermès, retiens que… » pour me confier quelque chose."
+                return "Je n'ai rien retenu sur vous. Dites « Atlas, retiens que… » pour me confier quelque chose."
             lines = ["**Ce que j'ai retenu** (votre note : " + self.path(mxid) + ")"]
             lines += [f"- {x}" for x in note.retenir] or ["- (rien)"]
             if note.conversation:

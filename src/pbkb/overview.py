@@ -1,7 +1,7 @@
 """Questions sur la base entière (« résume la base », « que contient le dossier X ? »).
 
 La recherche par extraits ne retrouve que quelques passages proches de la question : elle ne
-peut pas résumer des milliers de documents. Pour ces questions, Hermès s'appuie sur le
+peut pas résumer des milliers de documents. Pour ces questions, Atlas s'appuie sur le
 catalogue de l'index (data/state.json) : dossiers, nombre et type de documents, titres des
 fichiers, uniquement pour les documents que la personne a le droit de voir. Le modèle en
 tire un aperçu des thèmes couverts, en précisant qu'il se fonde sur les titres.
@@ -23,7 +23,7 @@ OVERVIEW_RE = re.compile(
     r"(?:documents|fichiers|th[èe]mes|sujets|dossiers))", re.I)
 SCOPE_RE = re.compile(r"\b(base|r[ée]pertoire|dossier|documents|fichiers|documentation|infos?)\b", re.I)
 
-SYSTEM = """Tu es Hermès, l'assistant technique du Palm Beach (Cannes).
+SYSTEM = """Tu es Atlas, l'assistant technique du Palm Beach (Cannes).
 On te donne le CATALOGUE de la base de connaissances : dossiers, nombre de documents par type, et titres de fichiers.
 Tu n'as PAS le contenu des documents. Rédige en français un aperçu clair :
 1. une phrase sur l'étendue (nombre de documents, types) ;

@@ -7,7 +7,7 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
 - Indexation des **PDF** d'un ou plusieurs dossiers Nextcloud. Le texte natif est extrait sans modèle. Les pages scannées passent par l'OCR d'un modèle de vision (optionnel).
 - Indexation incrémentale : seuls les fichiers nouveaux ou modifiés sont retraités (par etag), et les fichiers supprimés sont retirés de l'index.
 - Créneau de nuit **00h30–06h00**. Le traitement s'arrête proprement à 6 h et reprend la nuit suivante.
-- **Bot « Hermès » dans le chat PBCAN** :
+- **Bot « Atlas » dans le chat PBCAN** :
   - il répond en message privé, et dans un salon quand on le mentionne ;
   - il gère le **chiffrement de bout en bout** d'Element ;
   - il identifie la personne par son compte Matrix, créé via la connexion Nextcloud, et lit ses groupes LDAP via l'API OCS de Nextcloud.
@@ -70,7 +70,7 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
             Nextcloud nc.pbcannes.org (WebDAV : PDF ; OCS : groupes LDAP)
                │                                  ▲
                ▼                                  │
-worker « night » ──► Qdrant ◄── bot « Hermès » ◄──┴── Synapse matrix.pbcannes.org ◄── Element
+worker « night » ──► Qdrant ◄── bot « Atlas » ◄──┴── Synapse matrix.pbcannes.org ◄── Element
    │ embeddings          ▲         (sortant uniquement, E2EE)
    ▼                     │
 vLLM (4500 : LLM + embeddings ; 5090 : OCR)       api /mcp/ ◄── Hermes Agent (jeton)
@@ -82,7 +82,7 @@ Les passerelles de messagerie d'Hermes Agent ne transmettent pas aux outils MCP 
 
 Le bot de ce service applique donc les droits de la personne réelle. Hermes Agent garde l'accès à la base via MCP, dans les limites de son jeton, pour ses propres tâches : analyses, tâches de nuit, etc.
 
-## Installation (VM d'Hermès sur l'EPYC)
+## Installation (VM d'Atlas sur l'EPYC)
 
 > Guide pas à pas et script d'installation vérifié : voir **[DEPLOIEMENT.md](DEPLOIEMENT.md)** et `deploy/installer.sh`.
 
@@ -100,11 +100,11 @@ Le bot de ce service applique donc les droits de la personne réelle. Hermes Age
 ### 2. Compte Matrix du bot
 Sur le serveur Synapse, créez le compte du bot :
 ```bash
-register_new_matrix_user -c /data/homeserver.yaml -u hermes --no-admin http://localhost:8008
+register_new_matrix_user -c /data/homeserver.yaml -u atlas --no-admin http://localhost:8008
 ```
 Si Synapse n'accepte que la connexion par Nextcloud (OIDC) et refuse les mots de passe, il faut un jeton d'accès. Obtenez-le avec un compte administrateur Synapse :
 ```bash
-curl -X POST -H "Authorization: Bearer <jeton-admin>" https://matrix.pbcannes.org/_synapse/admin/v1/users/@hermes:matrix.pbcannes.org/login -d '{}'
+curl -X POST -H "Authorization: Bearer <jeton-admin>" https://matrix.pbcannes.org/_synapse/admin/v1/users/@atlas:matrix.pbcannes.org/login -d '{}'
 ```
 Mettez le jeton obtenu dans `PBKB_MATRIX_ACCESS_TOKEN` (au lieu de `PBKB_MATRIX_PASSWORD`).
 
@@ -140,8 +140,8 @@ docker compose run --rm api pbkb ask "Hauteur sous plafond du salon Croisette ?"
 ```
 
 ### 5. Utilisation dans le chat
-- **En privé** : ouvrez une discussion avec `@hermes:matrix.pbcannes.org` et posez votre question.
-- **Dans un salon** : invitez le bot, puis écrivez « Hermès : … » ou mentionnez-le.
+- **En privé** : ouvrez une discussion avec `@atlas:matrix.pbcannes.org` et posez votre question.
+- **Dans un salon** : invitez le bot, puis écrivez « Atlas : … » ou mentionnez-le.
 - Le bot accepte automatiquement les invitations des comptes du Palm Beach et refuse les autres.
 
 ### 6. Hermes Agent (MCP)
@@ -160,7 +160,7 @@ python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
 ```bash
 pytest
 ```
-Tests réels contre un Synapse de test (comptes `hermes`, `jdupont`, `intrus`, mot de passe `pw-<nom>`) :
+Tests réels contre un Synapse de test (comptes `atlas`, `jdupont`, `intrus`, mot de passe `pw-<nom>`) :
 ```bash
 PBKB_TEST_HS=http://127.0.0.1:8008 PBKB_TEST_SERVER=pbcannes.test pytest tests/test_matrix_live.py
 ```

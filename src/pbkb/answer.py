@@ -20,7 +20,7 @@ from .store import Hit, Store
 
 log = logging.getLogger("pbkb.answer")
 
-SYSTEM = """Tu es Hermès, l'assistant technique du Palm Beach (Cannes).
+SYSTEM = """Tu es Atlas, l'assistant technique du Palm Beach (Cannes).
 Règles impératives :
 1. Réponds UNIQUEMENT à partir des extraits fournis. N'invente rien, ne complète pas avec tes connaissances.
 2. Après chaque information, cite sa source entre crochets, ex. [2]. Une phrase sans source est interdite.
