@@ -113,6 +113,6 @@ def draft_fiche(entity: str, facts: FactStore) -> str:
         sources += [f"{r['name']}, {r['loc']}" for r in rs]
     meta = {"type": "équipement", "nom": entity, "statut": "brouillon", "valeurs": valeurs,
             "sources": sorted(set(sources)), "mise_à_jour": dt.date.today().isoformat()}
-    body = ("Brouillon généré par Hermès à partir des documents. Vérifier, corriger puis passer "
+    body = ("Brouillon généré par Atlas à partir des documents. Vérifier, corriger puis passer "
             "`statut: validé`.\n" + ("\n## Points à trancher\n" + "\n".join(notes) if notes else ""))
     return "---\n" + yaml.safe_dump(meta, allow_unicode=True, sort_keys=False) + "---\n" + body + "\n"

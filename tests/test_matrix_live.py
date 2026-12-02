@@ -2,7 +2,7 @@
 
     PBKB_TEST_HS=http://127.0.0.1:8008 PBKB_TEST_SERVER=pbcannes.test pytest tests/test_matrix_live.py
 
-Comptes attendus : hermes / pw-hermes, jdupont / pw-jdupont, intrus / pw-intrus.
+Comptes attendus : atlas / pw-atlas, jdupont / pw-jdupont, intrus / pw-intrus.
 """
 
 import asyncio
@@ -34,7 +34,7 @@ async def _wait_reply(c, room_id, after_ts, timeout=40):
     got = []
 
     async def cb(room, ev):
-        if room.room_id == room_id and ev.sender == f"@hermes:{SERVER}" and ev.server_timestamp >= after_ts:
+        if room.room_id == room_id and ev.sender == f"@atlas:{SERVER}" and ev.server_timestamp >= after_ts:
             got.append(ev)
 
     c.add_event_callback(cb, RoomMessageText)
@@ -55,11 +55,11 @@ def test_live_dm_encrypted_and_group_mention(tmp_path):
     from pbkb.matrixbot import Brain, MatrixBot, UserResolver
 
     async def scenario():
-        bot_id = f"@hermes:{SERVER}"
-        brain = Brain(bot_id, ["Hermès", "Hermes"], UserResolver(SERVER),
+        bot_id = f"@atlas:{SERVER}"
+        brain = Brain(bot_id, ["Atlas"], UserResolver(SERVER),
                       lambda uid: {"jdupont": ["kb-tous"], "intrus": []}[uid],
                       lambda q, g, uid, notify: f"**Réponse** à « {q} » avec {g} [1]")
-        bot = MatrixBot(HS, bot_id, "pw-hermes", str(tmp_path / "bot"), brain, allowed_inviter_server=SERVER)
+        bot = MatrixBot(HS, bot_id, "pw-atlas", str(tmp_path / "bot"), brain, allowed_inviter_server=SERVER)
         task = asyncio.create_task(bot.run())
         await asyncio.sleep(3)
 
@@ -98,7 +98,7 @@ def test_live_dm_encrypted_and_group_mention(tmp_path):
         await user.room_send(grp, "m.room.message", {"msgtype": "m.text", "body": "on déjeune à midi ?"})
         assert await _wait_reply(user, grp, t1, timeout=6) is None
         t2 = int(time.time() * 1000)
-        await user.room_send(grp, "m.room.message", {"msgtype": "m.text", "body": "Hermès : où est le TGBT ?"})
+        await user.room_send(grp, "m.room.message", {"msgtype": "m.text", "body": "Atlas : où est le TGBT ?"})
         ev = await _wait_reply(user, grp, t2)
         assert ev is not None and "où est le TGBT ?" in ev.body
 
@@ -116,13 +116,13 @@ def test_live_token_login_and_restart_keeps_e2ee(tmp_path):
 
     from pbkb.matrixbot import Brain, MatrixBot, UserResolver
 
-    bot_id = f"@hermes:{SERVER}"
+    bot_id = f"@atlas:{SERVER}"
     token = httpx.post(f"{HS}/_matrix/client/v3/login", json={
-        "type": "m.login.password", "identifier": {"type": "m.id.user", "user": "hermes"},
-        "password": "pw-hermes", "initial_device_display_name": "jeton admin"}).json()["access_token"]
+        "type": "m.login.password", "identifier": {"type": "m.id.user", "user": "atlas"},
+        "password": "pw-atlas", "initial_device_display_name": "jeton admin"}).json()["access_token"]
 
     def make_bot():
-        brain = Brain(bot_id, ["Hermès"], UserResolver(SERVER), lambda uid: ["kb-tous"], lambda q, g, uid, notify: f"R:{q}")
+        brain = Brain(bot_id, ["Atlas"], UserResolver(SERVER), lambda uid: ["kb-tous"], lambda q, g, uid, notify: f"R:{q}")
         return MatrixBot(HS, bot_id, "", str(tmp_path / "bot"), brain, allowed_inviter_server=SERVER,
                          access_token=token)
 
@@ -159,7 +159,7 @@ def test_live_notify_and_morning_summary(tmp_path):
     """Message d'attente (escalade) envoyé depuis le fil de calcul, puis publication du résumé du matin."""
     from pbkb.matrixbot import Brain, MatrixBot, UserResolver
 
-    bot_id = f"@hermes:{SERVER}"
+    bot_id = f"@atlas:{SERVER}"
 
     def ask(q, g, uid, notify):
         notify("Question complexe : je consulte Claude…")
@@ -169,8 +169,8 @@ def test_live_notify_and_morning_summary(tmp_path):
         user = await _user("jdupont", tmp_path / "u")
         r = await user.room_create(name="Base de connaissances", invite=[bot_id])
         room = r.room_id
-        brain = Brain(bot_id, ["Hermès"], UserResolver(SERVER), lambda uid: ["kb-tous"], ask)
-        bot = MatrixBot(HS, bot_id, "pw-hermes", str(tmp_path / "bot"), brain, allowed_inviter_server=SERVER,
+        brain = Brain(bot_id, ["Atlas"], UserResolver(SERVER), lambda uid: ["kb-tous"], ask)
+        bot = MatrixBot(HS, bot_id, "pw-atlas", str(tmp_path / "bot"), brain, allowed_inviter_server=SERVER,
                         summary_room=room, summary_dir=str(tmp_path / "resumes"))
         task = asyncio.create_task(bot.run())
         await asyncio.sleep(3)
@@ -185,7 +185,7 @@ def test_live_notify_and_morning_summary(tmp_path):
             if rm.room_id == room and ev.sender == bot_id:
                 got.append(ev.body)
         user.add_event_callback(cb, RoomMessageText)
-        await user.room_send(room, "m.room.message", {"msgtype": "m.text", "body": "Hermès : compare les plans"})
+        await user.room_send(room, "m.room.message", {"msgtype": "m.text", "body": "Atlas : compare les plans"})
         (tmp_path / "resumes").mkdir()
         (tmp_path / "resumes" / "a_publier.md").write_text("# Résumé du matin\n\nAucune nouvelle contradiction.\n")
         deadline = time.time() + 90

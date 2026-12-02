@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installation de la base de connaissances Palm Beach (mindnc) sur la VM d'Hermès.
+# Installation de la base de connaissances Palm Beach (mindnc) sur la VM d'Atlas.
 #
 #   sudo bash deploy/installer.sh            # installation ou mise à jour, depuis le dossier du dépôt
 #   sudo bash deploy/installer.sh --check    # vérifications seules (aucune modification)

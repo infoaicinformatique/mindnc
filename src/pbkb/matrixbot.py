@@ -1,4 +1,4 @@
-"""Bot Matrix « Hermès » pour le chat PBCAN (Element / Synapse).
+"""Bot Matrix « Atlas » pour le chat PBCAN (Element / Synapse).
 
 - Répond en message privé, et dans les salons quand on le mentionne.
 - Gère le chiffrement de bout en bout (matrix-nio + vodozemac) : les messages privés Element
@@ -26,7 +26,7 @@ import yaml
 
 log = logging.getLogger("pbkb.matrix")
 
-HELP = ("Bonjour, je suis Hermès, l'assistant technique du Palm Beach. Posez-moi une question sur "
+HELP = ("Bonjour, je suis Atlas, l'assistant technique du Palm Beach. Posez-moi une question sur "
         "les plans, les équipements ou la documentation ; je réponds uniquement avec les documents "
         "auxquels vous avez accès, en citant mes sources.\n\nDans un salon, mentionnez-moi ; "
         "en message privé, écrivez simplement votre question.\n\n"
@@ -196,7 +196,7 @@ class Brain:
         if self.alert is not None:
             detail = redact(str(e))[0][:200]
             try:
-                self.alert(kind, f"⚠️ Hermès : échec d'une réponse ({kind}) pour {msg.sender}. Détail : {detail}")
+                self.alert(kind, f"⚠️ Atlas : échec d'une réponse ({kind}) pour {msg.sender}. Détail : {detail}")
                 alerted = True
             except Exception:
                 log.exception("alerte d'exploitation impossible")
@@ -220,9 +220,9 @@ class Brain:
 
 class MatrixBot:
     def __init__(self, homeserver: str, user_id: str, password: str, store_path: str, brain: Brain,
-                 device_name: str = "Hermès (base de connaissances)", allowed_inviter_server: str | None = None,
+                 device_name: str = "Atlas (base de connaissances)", allowed_inviter_server: str | None = None,
                  access_token: str = "", summary_room: str = "", summary_dir: str = "data/resumes",
-                 alert_room: str = "", alert_every: float = 900):
+                 alert_room: str = "", alert_every: float = 900, display_name: str = ""):
         from nio import AsyncClient, AsyncClientConfig
 
         self.store = Path(store_path)
@@ -236,6 +236,7 @@ class MatrixBot:
         self._last_alert: dict[str, float] = {}
         self.summary_file = Path(summary_dir) / "a_publier.md"
         self.device_name = device_name
+        self.display_name = display_name
         self.brain = brain
         self.allowed_server = allowed_inviter_server
         self.client = AsyncClient(
@@ -247,8 +248,15 @@ class MatrixBot:
     async def login(self) -> None:
         from nio import LoginResponse
 
-        if self.creds_file.exists():
-            c = json.loads(self.creds_file.read_text())
+        c = json.loads(self.creds_file.read_text()) if self.creds_file.exists() else None
+        if c and c.get("user_id") != self.client.user:
+            # Changement de compte (ex. @hermes → @atlas) : l'ancienne session est mise de côté,
+            # ses clés de chiffrement restent dans le magasin (fichiers propres à chaque compte).
+            log.warning("session enregistrée pour %s, compte configuré %s : nouvelle connexion",
+                        c.get("user_id"), self.client.user)
+            self.creds_file.rename(self.creds_file.with_name(f"credentials-{c.get('user_id', 'ancien')}.json"))
+            c = None
+        if c:
             self.client.restore_login(c["user_id"], c["device_id"], c["access_token"])
             log.info("session Matrix restaurée (%s, appareil %s)", c["user_id"], c["device_id"])
             return
@@ -362,10 +370,26 @@ class MatrixBot:
                 log.exception("publication du résumé du matin en échec")
             await asyncio.sleep(every)
 
+    async def apply_display_name(self) -> None:
+        """Nom affiché dans Element (profil Matrix), mis à jour seulement s'il diffère."""
+        if not self.display_name:
+            return
+        try:
+            from nio import ProfileGetDisplayNameResponse
+
+            current = await self.client.get_displayname(self.client.user_id)
+            if isinstance(current, ProfileGetDisplayNameResponse) and current.displayname == self.display_name:
+                return
+            await self.client.set_displayname(self.display_name)
+            log.info("nom affiché : %s", self.display_name)
+        except Exception:
+            log.exception("nom affiché non appliqué")
+
     async def run(self) -> None:
         from nio import InviteMemberEvent, MegolmEvent, RoomMessageText
 
         await self.login()
+        await self.apply_display_name()
         if self.client.should_upload_keys:
             await self.client.keys_upload()
         # Première synchronisation sans traiter l'historique (pas de réponses aux vieux messages)
@@ -396,7 +420,8 @@ def run_bot(services) -> None:
                   memory=services.memory, index_status=services.index_status)
     bot = MatrixBot(s.matrix_homeserver, s.matrix_user_id, s.matrix_password, s.matrix_store_path,
                     brain, allowed_inviter_server=s.matrix_server_name, access_token=s.matrix_access_token,
-                    summary_room=s.summary_room, summary_dir=s.summary_dir, alert_room=s.alert_room)
+                    summary_room=s.summary_room, summary_dir=s.summary_dir, alert_room=s.alert_room,
+                    display_name=s.matrix_display_name)
 
     async def main():
         try:

@@ -29,13 +29,14 @@ class Settings(BaseSettings):
 
     # --- Bot Matrix (chat PBCAN) ----------------------------------------
     matrix_homeserver: str = "https://matrix.pbcannes.org"
-    matrix_user_id: str = "@hermes:matrix.pbcannes.org"
+    matrix_user_id: str = "@atlas:matrix.pbcannes.org"
     matrix_password: str = ""  # utilisé à la première connexion seulement (jeton conservé ensuite)
     # Variante si la connexion par mot de passe est désactivée sur Synapse (OIDC seul) :
     # jeton obtenu via l'API admin Synapse (POST /_synapse/admin/v1/users/<id>/login).
     matrix_access_token: str = ""
     matrix_store_path: str = "data/matrix"  # clés de chiffrement du bot : à sauvegarder
-    matrix_bot_names: str = "Hermès,Hermes"  # noms auxquels le bot réagit dans un salon
+    matrix_bot_names: str = "Atlas"  # noms auxquels le bot réagit dans un salon
+    matrix_display_name: str = "Atlas"  # nom affiché dans Element, appliqué au démarrage (vide = inchangé)
     matrix_user_map_file: str = "config/matrix_users.yaml"  # exceptions @mxid → uid Nextcloud
 
     @property
@@ -136,7 +137,7 @@ class Settings(BaseSettings):
     # Mémoire par utilisateur : une note Markdown par personne dans l'espace du compte de service,
     # partagée avec elle seule (lisible dans Nextcloud ou Obsidian). Jamais d'extrait de document.
     memory_enabled: bool = False
-    memory_dir: str = "/Mémoires Hermès"
+    memory_dir: str = "/Mémoires Atlas"
     memory_groups: str = ""  # groupes qui en bénéficient (vide = tout le monde)
     memory_ttl_minutes: int = 30  # « conversation en cours » oubliée après ce délai d'inactivité
     memory_editable: bool = True  # la personne peut modifier sa note

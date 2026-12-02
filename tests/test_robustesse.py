@@ -103,7 +103,7 @@ def msg(body="identifiants i+D3 ?"):
 def brain(exc, alert=None):
     def ask(*a, **kw):
         raise exc
-    return Brain("@hermes:matrix.pbcannes.org", ["Hermès"], UserResolver("matrix.pbcannes.org"),
+    return Brain("@atlas:matrix.pbcannes.org", ["Atlas"], UserResolver("matrix.pbcannes.org"),
                  lambda uid: ["Technique"], ask, alert=alert)
 
 
@@ -126,7 +126,7 @@ def test_error_messages_and_alerts():
 
 def test_alert_rate_limit(tmp_path):
     b = brain(RuntimeError("x"))
-    bot = MatrixBot("http://hs.test", "@hermes:matrix.pbcannes.org", "pw", str(tmp_path), b,
+    bot = MatrixBot("http://hs.test", "@atlas:matrix.pbcannes.org", "pw", str(tmp_path), b,
                     alert_room="!sup:matrix.pbcannes.org")
     sent = []
 
