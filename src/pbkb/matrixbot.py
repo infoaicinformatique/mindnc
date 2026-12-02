@@ -246,8 +246,6 @@ class MatrixBot:
         )
 
     async def login(self) -> None:
-        from nio import LoginResponse
-
         c = json.loads(self.creds_file.read_text()) if self.creds_file.exists() else None
         if c and c.get("user_id") != self.client.user:
             # Changement de compte (ex. @hermes → @atlas) : l'ancienne session est mise de côté,
@@ -258,8 +256,13 @@ class MatrixBot:
             c = None
         if c:
             self.client.restore_login(c["user_id"], c["device_id"], c["access_token"])
-            log.info("session Matrix restaurée (%s, appareil %s)", c["user_id"], c["device_id"])
-            return
+            if await self._session_valid():
+                log.info("session Matrix restaurée (%s, appareil %s)", c["user_id"], c["device_id"])
+                return
+            # Session révoquée (compte désactivé, mot de passe réinitialisé…) : nouvelle connexion
+            log.warning("session enregistrée refusée par le serveur : nouvelle connexion")
+            self.creds_file.rename(self.creds_file.with_name("credentials-revoque.json"))
+            self.client.access_token = ""
         if self.access_token:
             from nio import WhoamiResponse
 
@@ -269,14 +272,43 @@ class MatrixBot:
                 raise RuntimeError(f"jeton Matrix invalide : {who}")
             creds = {"user_id": who.user_id, "device_id": who.device_id, "access_token": self.access_token}
         else:
-            resp = await self.client.login(self.password, device_name=self.device_name)
-            if not isinstance(resp, LoginResponse):
-                raise RuntimeError(f"connexion Matrix refusée : {resp}")
+            resp = await self._login_with_retry()
             creds = {"user_id": resp.user_id, "device_id": resp.device_id, "access_token": resp.access_token}
         self.client.restore_login(creds["user_id"], creds["device_id"], creds["access_token"])
         self.creds_file.write_text(json.dumps(creds))
         self.creds_file.chmod(0o600)
         log.info("connecté à Matrix (%s, appareil %s)", creds["user_id"], creds["device_id"])
+
+    async def _session_valid(self) -> bool:
+        """Faux seulement si le serveur refuse explicitement le jeton (une panne réseau ne compte pas)."""
+        from nio import WhoamiError
+
+        who = await self.client.whoami()
+        return not (isinstance(who, WhoamiError) and who.status_code in ("M_UNKNOWN_TOKEN", "M_FORBIDDEN"))
+
+    async def _login_with_retry(self, attempts: int = 5, forbidden_pause: float = 900):
+        """Connexion par mot de passe. Si Synapse demande d'attendre (M_LIMIT_EXCEEDED), on attend le
+        délai indiqué au lieu de planter : un redémarrage en boucle prolongerait le blocage. Un mot de
+        passe refusé met le bot en pause avant d'abandonner, pour la même raison."""
+        from nio import LoginResponse
+
+        for _ in range(attempts):
+            resp = await self.client.login(self.password, device_name=self.device_name)
+            if isinstance(resp, LoginResponse):
+                return resp
+            code = getattr(resp, "status_code", "")
+            if code == "M_LIMIT_EXCEEDED":
+                wait = (getattr(resp, "retry_after_ms", None) or 60_000) / 1000 + 5
+                log.warning("connexion Matrix limitée par le serveur : nouvel essai dans %.0f s", wait)
+                await asyncio.sleep(wait)
+                continue
+            if code == "M_FORBIDDEN":
+                log.error("connexion Matrix refusée pour %s : identifiant ou mot de passe incorrect "
+                          "(PBKB_MATRIX_PASSWORD). Pause de %.0f min avant arrêt.", self.client.user,
+                          forbidden_pause / 60)
+                await asyncio.sleep(forbidden_pause)
+            raise RuntimeError(f"connexion Matrix refusée : {resp}")
+        raise RuntimeError("connexion Matrix impossible : serveur toujours limité")
 
     def _incoming(self, room, event) -> Incoming:
         rel = (event.source.get("content", {}) or {}).get("m.relates_to") or {}
