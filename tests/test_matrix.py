@@ -131,3 +131,79 @@ def test_changement_de_compte_ignore_l_ancienne_session(tmp_path):
     except Stop:
         pass
     assert not bot.creds_file.exists() and (tmp_path / "credentials-@hermes:s.json").exists()
+
+
+def _bot_for_login(tmp_path, client):
+    from pbkb.matrixbot import MatrixBot
+
+    bot = MatrixBot.__new__(MatrixBot)
+    bot.creds_file = tmp_path / "credentials.json"
+    bot.access_token, bot.password, bot.device_name = "", "pw", "Atlas"
+    bot.client = client
+    return bot
+
+
+class _LoginClient:
+    def __init__(self, answers, whoami=None):
+        self.user, self.answers, self.calls, self._whoami = "@atlas:s", answers, 0, whoami
+        self.access_token = ""
+
+    async def login(self, password, device_name=None):
+        self.calls += 1
+        return self.answers.pop(0)
+
+    async def whoami(self):
+        return self._whoami
+
+    def restore_login(self, user_id, device_id, token):
+        self.restored = (user_id, device_id, token)
+
+
+def test_connexion_limitee_attend_le_delai_puis_reessaie(tmp_path, monkeypatch):
+    import asyncio
+
+    from nio import LoginError, LoginResponse
+
+    waits = []
+
+    async def fake_sleep(s):
+        waits.append(s)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    c = _LoginClient([LoginError("Too Many Requests", "M_LIMIT_EXCEEDED", retry_after_ms=300_000),
+                      LoginResponse("@atlas:s", "DEV", "tok")])
+    bot = _bot_for_login(tmp_path, c)
+    asyncio.run(bot.login())
+    assert c.calls == 2 and waits == [305.0] and c.restored == ("@atlas:s", "DEV", "tok")
+
+
+def test_mot_de_passe_refuse_pause_avant_arret(tmp_path, monkeypatch):
+    import asyncio
+
+    import pytest
+    from nio import LoginError
+
+    waits = []
+
+    async def fake_sleep(s):
+        waits.append(s)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    bot = _bot_for_login(tmp_path, _LoginClient([LoginError("Invalid username or password", "M_FORBIDDEN")]))
+    with pytest.raises(RuntimeError, match="refusée"):
+        asyncio.run(bot.login())
+    assert waits == [900]
+
+
+def test_session_revoquee_nouvelle_connexion(tmp_path):
+    import asyncio
+    import json
+
+    from nio import LoginResponse, WhoamiError
+
+    c = _LoginClient([LoginResponse("@atlas:s", "NEW", "tok2")],
+                     whoami=WhoamiError("Invalid access token passed.", "M_UNKNOWN_TOKEN"))
+    bot = _bot_for_login(tmp_path, c)
+    bot.creds_file.write_text(json.dumps({"user_id": "@atlas:s", "device_id": "OLD", "access_token": "tok1"}))
+    asyncio.run(bot.login())
+    assert c.calls == 1 and c.restored[1] == "NEW" and (tmp_path / "credentials-revoque.json").exists()
