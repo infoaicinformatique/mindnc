@@ -166,6 +166,21 @@ def _has_scanned_pages(local: Path, min_native_chars: int) -> bool:
         return any(len(page.get_text().strip()) < min_native_chars for page in doc)
 
 
+def mark_for_reocr(state: State, store: Store, prefix: str = "") -> int:
+    """Fait relire, à la prochaine indexation, les PDF qui ont des pages OCR (après un changement
+    de modèle d'OCR). Les PDF sans page scannée ne sont pas touchés. Renvoie le nombre de fichiers."""
+    from_index = store.file_ids_with_method("ocr")
+    n = 0
+    for fid, e in state.files.items():
+        if e.get("kind") != "pdf" or (prefix and not _under(e.get("path", ""), prefix)):
+            continue
+        if e.get("ocr_pages", 0) > 0 or fid in from_index:
+            e["etag"] = "relire-ocr"
+            n += 1
+    state.save()
+    return n
+
+
 def check_embedding_model(store: Store, embedder, state: State) -> str:
     """Si le modèle d'embeddings a changé (nom ou taille des vecteurs), l'index est vidé et tous
     les fichiers seront retraités : des vecteurs de deux modèles ne sont pas comparables.
@@ -287,7 +302,8 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
                 rep.fact_status.update(counts)
             state.files[fid] = {"etag": f.etag, "path": f.path, "groups": groups, "kind": kind, "caps": caps,
                                 "chunks": len(chunks), "pages": len(pages),
-                                "skipped": sum(1 for p in pages if p.method == "skipped")}
+                                "skipped": sum(1 for p in pages if p.method == "skipped"),
+                                "ocr_pages": sum(1 for p in pages if p.method == "ocr")}
             state.save()
             rep.indexed += 1
             rep.by_kind[kind] += 1

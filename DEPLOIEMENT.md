@@ -104,6 +104,27 @@ Avec `PBKB_VLM_MODEL` renseigné et `PBKB_VLM_USES=ocr`, seule la lecture des pa
 
 Les plans AutoCAD que la conversion DXF ne permet pas de relire sont repris avec la conversion « minimale » de LibreDWG (`-m`), puis, en dernier recours, par lecture directe de leurs textes (`dwgread -O JSON`). Leurs sources sont alors signalées « textes du plan, lecture simplifiée ».
 
+## OCR : cache, relecture et comparatif de modèles
+
+Le texte OCR de chaque page est gardé dans `data/ocr_cache` (clé : image de la page + modèle). Une réindexation complète, par exemple après un changement de modèle d'embeddings, ne relit donc pas les scans : rien n'est payé deux fois avec un OCR en ligne. `PBKB_OCR_CACHE_DIR=` (vide) désactive le cache.
+
+Après un changement de modèle d'OCR (`PBKB_VLM_MODEL`), les pages déjà lues ne sont pas relues automatiquement. Pour les faire relire avec le nouveau modèle à la prochaine indexation, et elles seules :
+
+```bash
+docker compose run --rm --no-deps worker pbkb relire-ocr            # tous les PDF scannés
+docker compose run --rm --no-deps worker pbkb relire-ocr --dossier "/Infos technique/DOE"
+```
+
+Comparer des modèles d'OCR sur de vraies pages, sans rien indexer :
+
+```bash
+docker compose run --rm --no-deps -e PBKB_OCRTEST_KEY_GEMINI -e PBKB_OCRTEST_EXTRA_GEMINI worker \
+  pbkb ocr-test "/Infos technique/DOE" --pages 20 \
+  --model local=qwen/qwen3.8-27b --model gemini=<modèle>@https://<fournisseur>/v1 --price gemini=1.2/6
+```
+
+La clé d'un modèle en ligne se lit dans `PBKB_OCRTEST_KEY_<LIBELLÉ>` (exportée dans le shell, jamais sur la ligne de commande) ; `PBKB_OCRTEST_EXTRA_<LIBELLÉ>` ajoute des paramètres JSON, par exemple `{"reasoning_effort": "low"}` pour limiter la réflexion facturée. Le rapport (`data/app/ocr-test/<date>/rapport.md`) donne par modèle : vitesse, jetons par page, coût estimé pour 3 900 pages, et l'accord entre modèles. Pour mesurer l'exactitude, corriger à la main le texte d'une dizaine de pages (fichiers `<id>.txt`, voir `pages.txt`), les placer dans un dossier et relancer avec `--reference-dir data/ocr-ref` : le rapport ajoute l'exactitude et les valeurs critiques retrouvées (adresses IP, références). Attention : un modèle en ligne reçoit les pages entières, choisir des dossiers non sensibles.
+
 ## Vidéos et audios : son et image
 
 Chaque vidéo est traitée deux fois : le **son** est transcrit, et des **images** (une toutes les `PBKB_VIDEO_FRAME_EVERY` secondes, images identiques écartées, `PBKB_VIDEO_MAX_FRAMES` au plus) sont décrites par un modèle de vision. Les deux sont citées avec leur horodatage. Les fichiers audio n'ont que la transcription.

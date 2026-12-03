@@ -155,6 +155,9 @@ class Settings(BaseSettings):
     # En dessous de ce nombre de caractères, une page PDF est considérée comme scannée.
     min_native_chars: int = 40
     ocr_dpi: int = 300
+    # Texte OCR gardé par page (empreinte de l'image + modèle) : une réindexation ne relit pas les scans,
+    # ce qui évite de payer deux fois un OCR en ligne. Vide = pas de cache.
+    ocr_cache_dir: str = "data/ocr_cache"
 
     # --- Droits ---------------------------------------------------------
     acl_file: str = "config/acl.yaml"

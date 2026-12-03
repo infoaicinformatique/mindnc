@@ -60,6 +60,22 @@ class Store:
         if self.exists():
             self.c.delete_collection(self.col)
 
+    def file_ids_with_method(self, method: str) -> set[str]:
+        """Fichiers dont au moins un morceau a été obtenu par cette méthode (ex. « ocr »)."""
+        if not self.exists():
+            return set()
+        flt = qm.Filter(must=[qm.FieldCondition(key="method", match=qm.MatchValue(value=method))])
+        ids: set[str] = set()
+        offset = None
+        while True:
+            points, offset = self.c.scroll(self.col, scroll_filter=flt, limit=512, offset=offset,
+                                           with_payload=["file_id"], with_vectors=False)
+            ids.update(str(pt.payload.get("file_id", "")) for pt in points)
+            if offset is None:
+                break
+        ids.discard("")
+        return ids
+
     def _file_filter(self, file_id: str) -> qm.Filter:
         return qm.Filter(must=[qm.FieldCondition(key="file_id", match=qm.MatchValue(value=file_id))])
 
