@@ -34,10 +34,18 @@ def night_window(now: dt.datetime, start: str, end: str) -> tuple[dt.datetime, d
     raise AssertionError("unreachable")
 
 
+def _cached_ocr(svc):
+    if not svc.s.ocr_cache_dir:
+        return svc.vlm.ocr_image
+    from .ocr_cache import OcrCache
+
+    return OcrCache(svc.s.ocr_cache_dir, svc.vlm.model).wrap(svc.vlm.ocr_image)
+
+
 def build_processors(svc) -> Processors:
     s = svc.s
     return Processors(
-        ocr=svc.vlm.ocr_image if svc.vlm and s.vlm_for("ocr") else None,
+        ocr=_cached_ocr(svc) if svc.vlm and s.vlm_for("ocr") else None,
         vision=svc.vlm.describe_image if svc.vlm and s.vlm_for("plans") else None,
         video_vision=svc.video_vlm.describe_image if svc.video_vision_enabled() else None,
         videos=svc.video_vision_enabled(),
@@ -48,6 +56,32 @@ def build_processors(svc) -> Processors:
         max_frames=s.video_max_frames, max_file_mb=s.max_file_mb,
         fiche_dirs=s._list(s.fiche_dirs), facts=svc.fact_engine(),
     )
+
+
+def cmd_ocr_test(paths: list[str], pages: int, models: list[str], prices: list[str], reference_dir: str,
+                 total_pages: int) -> int:
+    """Comparatif d'OCR sur de vraies pages scannées, sans rien indexer."""
+    from pathlib import Path
+
+    from .ocr_test import collect_pages, load_references, markdown_table, parse_models, parse_prices, \
+        run_models, summarize, write_report
+
+    svc = get_services()
+    s = svc.s
+    specs = models or [f"local={s.vlm_model}"]
+    clients = parse_models(specs, s.vlm_base_url, s.vlm_api_key, s.vlm_extra)
+    print(f"Recherche de {pages} pages scannées dans : {', '.join(paths)}")
+    sample = collect_pages(svc.nc, paths, pages, s.min_native_chars, s.ocr_dpi)
+    if not sample:
+        print("Aucune page scannée trouvée (toutes ont du texte natif).")
+        return 1
+    print(f"{len(sample)} pages retenues ; lecture par {len(clients)} modèle(s)…")
+    results = run_models(sample, clients)
+    rows = summarize(sample, results, parse_prices(prices), load_references(reference_dir, sample), total_pages)
+    report = write_report(Path("data/ocr-test") / dt.datetime.now().strftime("%Y%m%d-%H%M"), sample, results, rows)
+    print("\n" + markdown_table(rows))
+    print(f"\nRapport et textes lus : {report.parent} (dans le conteneur : /app/{report.parent})")
+    return 0
 
 
 def cmd_media_test(path: str, max_frames: int) -> int:
@@ -230,7 +264,8 @@ def cmd_check() -> int:
     step("Matrix", lambda: f"{svc.s.matrix_user_id} via {svc.s.matrix_homeserver} — "
                            + httpx.get(svc.s.matrix_homeserver.rstrip("/") + "/_matrix/client/versions",
                                        timeout=10).json()["versions"][-1])
-    step("OCR et vision", lambda: svc.vlm.model if svc.vlm else "désactivé (PBKB_VLM_MODEL vide)")
+    step("OCR et vision", lambda: (svc.vlm.model + (f", cache {svc.s.ocr_cache_dir}" if svc.s.ocr_cache_dir else ""))
+         if svc.vlm else "désactivé (PBKB_VLM_MODEL vide)")
     step("Valeurs et contradictions", lambda: f"{svc.s.facts_db} (modèle {svc.reasoner.model})"
          if svc.facts else "désactivé")
     step("Claude (questions complexes)", lambda: f"{svc.s.claude_model}, extraits exclus : "
@@ -266,6 +301,18 @@ def main(argv: list[str] | None = None) -> None:
     fb.add_argument("equipement")
     fb.add_argument("--deposer", action="store_true", help="déposer le brouillon dans <fiches>/_Brouillons sur Nextcloud")
     sub.add_parser("contradictions", help="lister les contradictions ouvertes")
+    ot = sub.add_parser("ocr-test", help="comparer des modèles d'OCR sur de vraies pages scannées (sans indexer)")
+    ot.add_argument("paths", nargs="+", help="PDF ou dossiers Nextcloud où prendre les pages")
+    ot.add_argument("--pages", type=int, default=20, help="nombre de pages scannées à tester (défaut 20)")
+    ot.add_argument("--model", action="append", default=[],
+                    help="libellé=modèle (serveur de vision configuré) ou libellé=modèle@https://serveur/v1 ; "
+                         "clé dans PBKB_OCRTEST_KEY_<LIBELLÉ>")
+    ot.add_argument("--price", action="append", default=[], help="libellé=entrée/sortie en $ par million de jetons")
+    ot.add_argument("--reference-dir", default="", help="dossier de textes de référence <id>.txt (voir pages.txt)")
+    ot.add_argument("--total-pages", type=int, default=3900, help="pages à OCR pour l'estimation du coût total")
+    ro = sub.add_parser("relire-ocr", help="faire relire les pages scannées à la prochaine indexation "
+                                           "(après un changement de modèle d'OCR)")
+    ro.add_argument("--dossier", default="", help="limiter à ce dossier Nextcloud")
     mt = sub.add_parser("media-test", help="tester la transcription et la vision sur une vidéo (sans indexer)")
     mt.add_argument("path", help="chemin Nextcloud de la vidéo ou de l'audio")
     mt.add_argument("--images", type=int, default=0, help="nombre maximal d'images décrites (défaut : réglage)")
@@ -305,6 +352,15 @@ def main(argv: list[str] | None = None) -> None:
             name = re.sub(r"[^\w .-]+", "_", args.equipement).strip() or "fiche"
             svc.nc.upload(f"{folder}/{name}.md", text.encode())
             print(f"Déposé dans {folder}/{name}.md")
+    elif args.cmd == "ocr-test":
+        sys.exit(cmd_ocr_test(args.paths, args.pages, args.model, args.price, args.reference_dir, args.total_pages))
+    elif args.cmd == "relire-ocr":
+        from .ingest import mark_for_reocr
+
+        svc = get_services()
+        n = mark_for_reocr(State("data/state.json"), svc.store, args.dossier)
+        print(f"{n} PDF avec des pages scannées seront relus à la prochaine indexation "
+              f"(modèle d'OCR : {svc.s.vlm_model or 'non configuré'}).")
     elif args.cmd == "media-test":
         sys.exit(cmd_media_test(args.path, args.images))
     elif args.cmd == "contradictions":

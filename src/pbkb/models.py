@@ -50,6 +50,7 @@ class OpenAICompat:
         self.extra = dict(extra or {})  # paramètres propres au serveur (ex. {"reasoning_effort": "low"})
         self.retry_wait = retry_wait
         self.query_prefix = query_prefix  # consigne ajoutée aux seules questions (ex. Qwen3-Embedding)
+        self.usage = {"input": 0, "output": 0, "calls": 0}  # jetons cumulés (si le serveur les renvoie)
 
     @staticmethod
     def _without_thinking(messages: list[dict]) -> list[dict]:
@@ -86,7 +87,12 @@ class OpenAICompat:
                 time.sleep(self.retry_wait)
         else:
             raise err
-        choice = r.json()["choices"][0]
+        data = r.json()
+        u = data.get("usage") or {}
+        self.usage["input"] += int(u.get("prompt_tokens") or 0)
+        self.usage["output"] += int(u.get("completion_tokens") or 0)
+        self.usage["calls"] += 1
+        choice = data["choices"][0]
         return strip_thinking((choice.get("message") or {}).get("content") or ""), choice.get("finish_reason") or ""
 
     def chat(self, messages: list[dict], temperature: float = 0.1, max_tokens: int | None = None) -> str:
