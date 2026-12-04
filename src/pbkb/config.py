@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     llm_timeout: int = 300
     # Paramètres supplémentaires envoyés au serveur de modèles, en JSON (ex. {"reasoning_effort": "low"})
     llm_extra_json: str = ""
+    # Certificat à approuver pour les serveurs de modèles en HTTPS auto-signé (ex. ia-station.crt)
+    models_ca_file: str = ""
 
     @property
     def llm_extra(self) -> dict:
