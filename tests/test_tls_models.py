@@ -21,3 +21,13 @@ def test_certificat_ajoute(tmp_path):
     svc = Services(Settings(models_ca_file=str(crt)))
     assert isinstance(svc._verify, ssl.SSLContext)
     assert svc.llm.http._transport._pool._ssl_context is svc._verify
+
+
+def test_ocr_test_transmet_le_certificat(tmp_path):
+    import ssl as _ssl
+
+    from pbkb.ocr_test import parse_models
+
+    ctx = _ssl.create_default_context()
+    (_, c), = parse_models(["ias=local"], "https://aistation/v1", "k", {}, env={}, verify=ctx)
+    assert c.http._transport._pool._ssl_context is ctx
