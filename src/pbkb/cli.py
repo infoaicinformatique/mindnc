@@ -70,7 +70,8 @@ def cmd_ocr_test(paths: list[str], pages: int, models: list[str], prices: list[s
     svc = get_services()
     s = svc.s
     specs = models or [f"local={s.vlm_model}"]
-    clients = parse_models(specs, s.vlm_base_url, s.vlm_api_key, s.vlm_extra, verify=tls_verify(s.models_ca_file))
+    clients = parse_models(specs, s.vlm_base_url, s.vlm_api_key, s.vlm_extra, verify=tls_verify(s.models_ca_file),
+                           image_limits=svc._image_limits)
     print(f"Recherche de {pages} pages scannées dans : {', '.join(paths)}")
     sample = collect_pages(svc.nc, paths, pages, s.min_native_chars, s.ocr_dpi)
     if not sample:
