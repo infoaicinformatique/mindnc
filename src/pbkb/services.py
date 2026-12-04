@@ -13,7 +13,7 @@ from .answer import Answer, ClaudeOptions, answer
 from .facts import FactStore
 from .reliability import FactEngine
 from .config import Settings, get_settings
-from .models import OpenAICompat
+from .models import OpenAICompat, tls_verify
 from .nextcloud import NextcloudClient
 from .store import Store
 
@@ -33,22 +33,26 @@ class Services:
         return Store(client, self.s.qdrant_collection)
 
     @cached_property
+    def _verify(self):
+        return tls_verify(self.s.models_ca_file)
+
+    @cached_property
     def embedder(self) -> OpenAICompat:
         return OpenAICompat(self.s.embed_base_url, self.s.embed_api_key, self.s.embed_model,
-                            query_prefix=self.s.embed_query_prefix.replace("\\n", "\n"))
+                            query_prefix=self.s.embed_query_prefix.replace("\\n", "\n"), verify=self._verify)
 
     @cached_property
     def llm(self) -> OpenAICompat:
         return OpenAICompat(self.s.llm_base_url, self.s.llm_api_key, self.s.llm_model, timeout=self.s.llm_timeout,
                             max_tokens=self.s.llm_max_tokens, no_think=self.s.llm_no_think,
-                            extra=self.s.llm_extra)
+                            extra=self.s.llm_extra, verify=self._verify)
 
     @cached_property
     def vlm(self) -> OpenAICompat | None:
         if not self.s.vlm_model:
             return None
         return OpenAICompat(self.s.vlm_base_url, self.s.vlm_api_key, self.s.vlm_model, timeout=300,
-                            max_tokens=self.s.vlm_max_tokens, extra=self.s.vlm_extra)
+                            max_tokens=self.s.vlm_max_tokens, extra=self.s.vlm_extra, verify=self._verify)
 
     @cached_property
     def video_vlm(self) -> OpenAICompat | None:
@@ -57,7 +61,7 @@ class Services:
             return self.vlm
         return OpenAICompat(self.s.video_vlm_base_url or self.s.vlm_base_url,
                             self.s.video_vlm_api_key or self.s.vlm_api_key, self.s.video_vlm_model, timeout=300,
-                            max_tokens=self.s.video_vlm_max_tokens, extra=self.s.vlm_extra)
+                            max_tokens=self.s.video_vlm_max_tokens, extra=self.s.vlm_extra, verify=self._verify)
 
     def video_vision_enabled(self) -> bool:
         return self.video_vlm is not None and (bool(self.s.video_vlm_model) or self.s.vlm_for("videos"))
@@ -66,7 +70,8 @@ class Services:
     def asr(self) -> OpenAICompat | None:
         if not self.s.asr_model:
             return None
-        return OpenAICompat(self.s.asr_base_url, self.s.asr_api_key, self.s.asr_model, timeout=900)
+        return OpenAICompat(self.s.asr_base_url, self.s.asr_api_key, self.s.asr_model, timeout=900,
+                            verify=self._verify)
 
     @cached_property
     def facts(self) -> FactStore | None:
@@ -77,14 +82,14 @@ class Services:
         if not self.s.reason_model:
             return self.llm
         return OpenAICompat(self.s.reason_base_url or self.s.llm_base_url, self.s.reason_api_key,
-                            self.s.reason_model, timeout=900)
+                            self.s.reason_model, timeout=900, verify=self._verify)
 
     @cached_property
     def vlm2(self) -> OpenAICompat | None:
         if not self.s.vlm2_model:
             return None
         return OpenAICompat(self.s.vlm2_base_url or self.s.vlm_base_url, self.s.vlm2_api_key, self.s.vlm2_model,
-                            timeout=300)
+                            timeout=300, verify=self._verify)
 
     def fact_engine(self) -> FactEngine | None:
         if self.facts is None:

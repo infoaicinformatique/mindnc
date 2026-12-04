@@ -144,6 +144,35 @@ Puis dans `.env` : `PBKB_ASR_BASE_URL=http://asr:8000/v1`, `PBKB_ASR_MODEL=<iden
 
 Tester une vidéo avant la nuit : `docker compose run --rm worker pbkb media-test "/Infos technique/…/video.mp4"` affiche la transcription, les descriptions et les durées, sans rien indexer.
 
+## Modèle de réponse sur IA-Station
+
+IA-Station (projet « Système d'exploitation », dépôt `aisystem`) sert son modèle par une API compatible OpenAI, en HTTPS avec une clé. Le port 8000 (ou 8001 pour un second modèle) reste fermé au réseau : on passe toujours par l'API distante.
+
+1. Sur IA-Station, console, onglet « API distante » : activer l'API, créer une clé nommée `atlas` et télécharger le certificat `ia-station.crt`. La clé ne s'affiche qu'une fois. En ligne de commande :
+   ```bash
+   sudo ia-api cle-creer atlas --expire 365
+   ```
+2. Sur AIServer, copier le certificat dans `config/ia-station.crt`, puis tester avec la clé saisie sans l'afficher :
+   ```bash
+   read -s -p "Clé IA-Station : " K && echo && curl -s --cacert config/ia-station.crt -H "Authorization: Bearer $K" https://<adresse>/v1/models; unset K
+   ```
+3. Dans `.env` :
+   ```
+   PBKB_LLM_BASE_URL=https://<adresse>/v1
+   PBKB_LLM_MODEL=local
+   PBKB_LLM_API_KEY=<la clé>
+   PBKB_MODELS_CA_FILE=/app/config/ia-station.crt
+   ```
+4. Appliquer et vérifier (l'indexation ne démarre pas) :
+   ```bash
+   docker compose up -d --force-recreate --no-deps bot api
+   ```
+   ```bash
+   docker compose exec api pbkb check
+   ```
+
+Le certificat doit porter l'adresse utilisée dans `PBKB_LLM_BASE_URL`. Si l'adresse d'IA-Station change, régénérer le certificat depuis sa console et le recopier. Changer de modèle de réponse ne demande pas de réindexation.
+
 ## Changer le compte du bot (ex. @hermes → @atlas)
 
 Matrix ne permet pas de renommer un compte : on en crée un nouveau.

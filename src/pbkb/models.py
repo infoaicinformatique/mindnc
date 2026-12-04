@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import logging
 import re
+import ssl
 import time
 
 import httpx
@@ -31,6 +32,18 @@ def strip_thinking(text: str) -> str:
     return THINK.sub("", text or "").strip()
 
 
+def tls_verify(ca_file: str = "") -> bool | ssl.SSLContext:
+    """Vérification HTTPS des serveurs de modèles : autorités habituelles, plus le certificat
+    `ca_file` s'il est donné (ex. ia-station.crt, certificat auto-signé de la station IA)."""
+    if not ca_file:
+        return True
+    import certifi
+
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    ctx.load_verify_locations(cafile=ca_file)
+    return ctx
+
+
 class OpenAICompat:
     """Client compatible OpenAI. Gère les modèles « qui réfléchissent » (Qwen3, DeepSeek-R1…) :
     la réflexion est retirée de la réponse, et si elle a épuisé le budget de jetons sans
@@ -40,10 +53,11 @@ class OpenAICompat:
 
     def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 120,
                  client: httpx.Client | None = None, max_tokens: int = 1500, no_think: bool = False,
-                 extra: dict | None = None, retry_wait: float = 3.0, query_prefix: str = ""):
+                 extra: dict | None = None, retry_wait: float = 3.0, query_prefix: str = "",
+                 verify: bool | ssl.SSLContext = True):
         self.base = base_url.rstrip("/")
         self.model = model
-        self.http = client or httpx.Client(timeout=timeout)
+        self.http = client or httpx.Client(timeout=timeout, verify=verify)
         self.headers = {"Authorization": f"Bearer {api_key}"}
         self.max_tokens = max_tokens
         self.no_think = no_think
