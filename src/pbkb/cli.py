@@ -63,13 +63,14 @@ def cmd_ocr_test(paths: list[str], pages: int, models: list[str], prices: list[s
     """Comparatif d'OCR sur de vraies pages scannées, sans rien indexer."""
     from pathlib import Path
 
+    from .models import tls_verify
     from .ocr_test import collect_pages, load_references, markdown_table, parse_models, parse_prices, \
         run_models, summarize, write_report
 
     svc = get_services()
     s = svc.s
     specs = models or [f"local={s.vlm_model}"]
-    clients = parse_models(specs, s.vlm_base_url, s.vlm_api_key, s.vlm_extra)
+    clients = parse_models(specs, s.vlm_base_url, s.vlm_api_key, s.vlm_extra, verify=tls_verify(s.models_ca_file))
     print(f"Recherche de {pages} pages scannées dans : {', '.join(paths)}")
     sample = collect_pages(svc.nc, paths, pages, s.min_native_chars, s.ocr_dpi)
     if not sample:
