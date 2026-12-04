@@ -173,6 +173,19 @@ IA-Station (projet « Système d'exploitation », dépôt `aisystem`) sert son m
 
 Le certificat doit porter l'adresse utilisée dans `PBKB_LLM_BASE_URL`. Si l'adresse d'IA-Station change, régénérer le certificat depuis sa console et le recopier. Changer de modèle de réponse ne demande pas de réindexation.
 
+## Indexation immédiate en arrière-plan
+
+Le worker n'indexe que la nuit. Pour indexer tout de suite (après un changement de modèle, par exemple), `indexer.sh` arrête le worker de nuit et lance l'indexation dans un conteneur à part, `mindnc-ingest`, qui continue après la fermeture du SSH :
+
+| Commande | Effet |
+|---|---|
+| `./indexer.sh` | lance (ou relance) l'indexation ; affiche l'état au bout d'une minute |
+| `./indexer.sh etat` | progression, appels réussis, échecs récents |
+| `./indexer.sh arreter` | arrête l'indexation ; la suivante reprend là où elle en était |
+| `./indexer.sh fin` | remet le worker de nuit, une fois l'indexation terminée |
+
+Le script ne touche qu'au worker et à `mindnc-ingest`. `mindnc-ingest` ne redémarre pas après un redémarrage du serveur : relancer `./indexer.sh` ou `./indexer.sh fin`.
+
 ## Changer le compte du bot (ex. @hermes → @atlas)
 
 Matrix ne permet pas de renommer un compte : on en crée un nouveau.
