@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import base64
+import io
 import logging
+import math
 import re
 import ssl
 import time
@@ -44,6 +46,52 @@ def tls_verify(ca_file: str = "") -> bool | ssl.SSLContext:
     return ctx
 
 
+def image_tiles(png: bytes, max_pixels: int, max_tiles: int = 4, overlap: int = 48) -> list[bytes]:
+    """Découpe une grande page (plan A0, A1…) en tuiles d'au plus `max_pixels` chacune, après
+    l'avoir réduite si elle dépasse `max_tiles` tuiles. Sans limite (0) ou si la page est petite,
+    l'image est rendue telle quelle. Évite les refus « 413 » (requête trop lourde) et « 400 »
+    (trop de jetons d'image) des serveurs de vision."""
+    if max_pixels <= 0:
+        return [png]
+    from PIL import Image
+
+    max_pixels = max(max_pixels, 250_000)
+    Image.MAX_IMAGE_PIXELS = None  # plans scannés très grands : pas d'alerte « bombe de décompression »
+    im = Image.open(io.BytesIO(png))
+    w, h = im.size
+    if w * h <= max_pixels:
+        return [png]
+    max_tiles = max(1, max_tiles)
+    while True:
+        n = math.ceil(w * h / max_pixels)
+        cols = max(1, round(math.sqrt(n * w / h)))
+        rows = max(1, math.ceil(n / cols))
+        while math.ceil(w / cols + overlap) * math.ceil(h / rows + overlap) > max_pixels:
+            if w / cols >= h / rows:
+                cols += 1
+            else:
+                rows += 1
+        if rows * cols <= max_tiles:
+            break
+        f = math.sqrt(max_tiles / (rows * cols)) * 0.97
+        w, h = max(1, int(w * f)), max(1, int(h * f))
+        im = im.resize((w, h), Image.LANCZOS)
+    if (w, h) != im.size:
+        im = im.resize((w, h), Image.LANCZOS)
+    if rows * cols == 1:
+        boxes = [(0, 0, w, h)]
+    else:
+        tw, th = math.ceil(w / cols), math.ceil(h / rows)
+        boxes = [(max(0, c * tw - overlap), max(0, r * th - overlap), min(w, (c + 1) * tw + overlap),
+                  min(h, (r + 1) * th + overlap)) for r in range(rows) for c in range(cols)]
+    out = []
+    for box in boxes:
+        buf = io.BytesIO()
+        im.crop(box).save(buf, format="PNG", optimize=True)
+        out.append(buf.getvalue())
+    return out
+
+
 class OpenAICompat:
     """Client compatible OpenAI. Gère les modèles « qui réfléchissent » (Qwen3, DeepSeek-R1…) :
     la réflexion est retirée de la réponse, et si elle a épuisé le budget de jetons sans
@@ -54,7 +102,8 @@ class OpenAICompat:
     def __init__(self, base_url: str, api_key: str, model: str, timeout: float = 120,
                  client: httpx.Client | None = None, max_tokens: int = 1500, no_think: bool = False,
                  extra: dict | None = None, retry_wait: float = 3.0, query_prefix: str = "",
-                 verify: bool | ssl.SSLContext = True):
+                 verify: bool | ssl.SSLContext = True, max_image_pixels: int = 0, max_image_tiles: int = 4,
+                 embed_batch: int = 32):
         self.base = base_url.rstrip("/")
         self.model = model
         self.http = client or httpx.Client(timeout=timeout, verify=verify)
@@ -64,6 +113,9 @@ class OpenAICompat:
         self.extra = dict(extra or {})  # paramètres propres au serveur (ex. {"reasoning_effort": "low"})
         self.retry_wait = retry_wait
         self.query_prefix = query_prefix  # consigne ajoutée aux seules questions (ex. Qwen3-Embedding)
+        self.max_image_pixels = max_image_pixels  # 0 = images envoyées telles quelles
+        self.max_image_tiles = max_image_tiles
+        self.embed_batch = embed_batch
         self.usage = {"input": 0, "output": 0, "calls": 0}  # jetons cumulés (si le serveur les renvoie)
 
     @staticmethod
@@ -126,7 +178,8 @@ class OpenAICompat:
         devant les questions, mais pas devant les documents."""
         return self.embed([self.query_prefix + text])[0]
 
-    def embed(self, texts: list[str], batch: int = 32) -> list[list[float]]:
+    def embed(self, texts: list[str], batch: int | None = None) -> list[list[float]]:
+        batch = batch or self.embed_batch
         out: list[list[float]] = []
         for i in range(0, len(texts), batch):
             r = self.http.post(
@@ -156,6 +209,7 @@ class OpenAICompat:
         return r.json()
 
     def describe_image(self, png: bytes, prompt: str) -> str:
+        png = image_tiles(png, self.max_image_pixels, max_tiles=1)[0]
         b64 = base64.b64encode(png).decode()
         return self.chat(
             [{"role": "user", "content": [
@@ -167,6 +221,11 @@ class OpenAICompat:
         )
 
     def ocr_image(self, png: bytes) -> str:
+        """Texte d'une page ; une grande page est lue en plusieurs tuiles, textes mis bout à bout."""
+        tiles = image_tiles(png, self.max_image_pixels, self.max_image_tiles)
+        return "\n\n".join(t for t in (self._ocr_one(tile).strip() for tile in tiles) if t)
+
+    def _ocr_one(self, png: bytes) -> str:
         b64 = base64.b64encode(png).decode()
         return self.chat(
             [

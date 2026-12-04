@@ -51,8 +51,10 @@ def safe_id(name: str, number: int) -> str:
 
 
 def parse_models(specs: list[str], vlm_base: str, vlm_key: str, vlm_extra: dict,
-                 env: dict | None = None, verify=True) -> list[tuple[str, OpenAICompat]]:
+                 env: dict | None = None, verify=True,
+                 image_limits: dict | None = None) -> list[tuple[str, OpenAICompat]]:
     env = os.environ if env is None else env
+    limits = image_limits or {}
     out = []
     for spec in specs:
         if "=" not in spec:
@@ -66,10 +68,10 @@ def parse_models(specs: list[str], vlm_base: str, vlm_key: str, vlm_extra: dict,
                 raise ValueError(f"clé manquante : définir PBKB_OCRTEST_KEY_{label.upper()}")
             extra = json.loads(env.get(f"PBKB_OCRTEST_EXTRA_{label.upper()}", "") or "{}")
             client = OpenAICompat(url, key, model.strip(), timeout=300, max_tokens=4096, extra=extra,
-                                  verify=verify)
+                                  verify=verify, **limits)
         else:
             client = OpenAICompat(vlm_base, vlm_key, model.strip(), timeout=300, max_tokens=4096, extra=vlm_extra,
-                                  verify=verify)
+                                  verify=verify, **limits)
         out.append((label, client))
     return out
 

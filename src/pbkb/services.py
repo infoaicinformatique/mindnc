@@ -36,10 +36,15 @@ class Services:
     def _verify(self):
         return tls_verify(self.s.models_ca_file)
 
+    @property
+    def _image_limits(self) -> dict:
+        return {"max_image_pixels": self.s.vlm_max_image_pixels, "max_image_tiles": self.s.vlm_max_image_tiles}
+
     @cached_property
     def embedder(self) -> OpenAICompat:
         return OpenAICompat(self.s.embed_base_url, self.s.embed_api_key, self.s.embed_model,
-                            query_prefix=self.s.embed_query_prefix.replace("\\n", "\n"), verify=self._verify)
+                            query_prefix=self.s.embed_query_prefix.replace("\\n", "\n"), verify=self._verify,
+                            timeout=self.s.embed_timeout, embed_batch=self.s.embed_batch)
 
     @cached_property
     def llm(self) -> OpenAICompat:
@@ -52,7 +57,8 @@ class Services:
         if not self.s.vlm_model:
             return None
         return OpenAICompat(self.s.vlm_base_url, self.s.vlm_api_key, self.s.vlm_model, timeout=300,
-                            max_tokens=self.s.vlm_max_tokens, extra=self.s.vlm_extra, verify=self._verify)
+                            max_tokens=self.s.vlm_max_tokens, extra=self.s.vlm_extra, verify=self._verify,
+                            **self._image_limits)
 
     @cached_property
     def video_vlm(self) -> OpenAICompat | None:
@@ -61,7 +67,8 @@ class Services:
             return self.vlm
         return OpenAICompat(self.s.video_vlm_base_url or self.s.vlm_base_url,
                             self.s.video_vlm_api_key or self.s.vlm_api_key, self.s.video_vlm_model, timeout=300,
-                            max_tokens=self.s.video_vlm_max_tokens, extra=self.s.vlm_extra, verify=self._verify)
+                            max_tokens=self.s.video_vlm_max_tokens, extra=self.s.vlm_extra, verify=self._verify,
+                            **self._image_limits)
 
     def video_vision_enabled(self) -> bool:
         return self.video_vlm is not None and (bool(self.s.video_vlm_model) or self.s.vlm_for("videos"))
@@ -89,7 +96,7 @@ class Services:
         if not self.s.vlm2_model:
             return None
         return OpenAICompat(self.s.vlm2_base_url or self.s.vlm_base_url, self.s.vlm2_api_key, self.s.vlm2_model,
-                            timeout=300, verify=self._verify)
+                            timeout=300, verify=self._verify, **self._image_limits)
 
     def fact_engine(self) -> FactEngine | None:
         if self.facts is None:

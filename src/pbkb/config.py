@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     embed_model: str = "Qwen/Qwen3-Embedding-4B"
     # Consigne placée devant les QUESTIONS seulement (recommandée par Qwen3-Embedding ; vide pour nomic, bge-m3)
     embed_query_prefix: str = ""
+    embed_timeout: int = 600  # secondes ; un service d'embeddings sur processeur peut être lent
+    embed_batch: int = 16  # passages envoyés par requête d'embeddings
     # Modèle de vision pour l'OCR des pages scannées (vide = OCR désactivé, pages ignorées).
     vlm_base_url: str = "http://rtx5090:8000/v1"
     vlm_api_key: str = "local"
@@ -73,6 +75,10 @@ class Settings(BaseSettings):
     # videos (images des vidéos). Ex. « ocr » pour ne lire que les scans.
     vlm_uses: str = "ocr,plans,videos"
     vlm_max_tokens: int = 4096
+    # Taille maximale d'une image envoyée au modèle de vision (pixels). Au-delà, la page est réduite
+    # et/ou découpée en tuiles (au plus PBKB_VLM_MAX_IMAGE_TILES). 0 = pas de limite.
+    vlm_max_image_pixels: int = 9_000_000
+    vlm_max_image_tiles: int = 4
     vlm_extra_json: str = ""  # comme PBKB_LLM_EXTRA_JSON (vide = mêmes paramètres que le modèle de réponse)
 
     @property
