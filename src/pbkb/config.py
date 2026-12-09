@@ -171,6 +171,9 @@ class Settings(BaseSettings):
     acl_file: str = "config/acl.yaml"
     mcp_tokens_file: str = "config/mcp_tokens.yaml"
     public_base_url: str = "https://kb.example.com"  # URL publique du service (pour MCP)
+    # Autres adresses par lesquelles on joint le serveur MCP (ex. « 192.168.4.20:* » pour Open WebUI
+    # sur le réseau local), séparées par des virgules. Vide = nom public et machine locale seulement.
+    mcp_allowed_hosts: str = ""
 
     # --- Créneau de nuit ------------------------------------------------
     night_start: str = "00:30"
