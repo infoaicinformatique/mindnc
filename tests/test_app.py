@@ -93,3 +93,18 @@ def test_mcp_rejects_foreign_host(svc):
     with TestClient(create_app(svc)) as c:
         r = c.post("/mcp/", json={}, headers={"Host": "evil.example", "Authorization": f"Bearer {svc.hermes_token}"})
         assert r.status_code in (400, 421)
+
+
+def test_mcp_autres_adresses(svc):
+    from pbkb.app import create_app
+
+    init = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "openwebui", "version": "1"}}}
+    h = {"Authorization": f"Bearer {svc.hermes_token}", "Accept": "application/json, text/event-stream",
+         "Content-Type": "application/json", "Host": "192.168.4.20:8098"}
+    with TestClient(create_app(svc)) as c:
+        assert c.post("/mcp/", json=init, headers=h).status_code == 421  # adresse non autorisée
+    svc.s.mcp_allowed_hosts = "192.168.4.20:*"
+    with TestClient(create_app(svc)) as c:
+        assert c.post("/mcp/", json=init, headers=h).status_code == 200

@@ -16,10 +16,12 @@ def create_app(services: Services | None = None) -> FastAPI:
     svc = services or get_services()
     mcp = build_mcp(svc)
     public = urlparse(svc.s.public_base_url)
+    extra = [h.strip() for h in svc.s.mcp_allowed_hosts.split(",") if h.strip()]
     security = TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
-        allowed_hosts=[public.netloc, f"{public.hostname}:*", "127.0.0.1:*", "localhost:*"],
-        allowed_origins=[f"{public.scheme}://{public.netloc}", "http://127.0.0.1:*", "http://localhost:*"],
+        allowed_hosts=[public.netloc, f"{public.hostname}:*", "127.0.0.1:*", "localhost:*", *extra],
+        allowed_origins=[f"{public.scheme}://{public.netloc}", "http://127.0.0.1:*", "http://localhost:*",
+                         *(f"http://{h}" for h in extra)],
     )
     mcp_app = mcp.streamable_http_app(streamable_http_path="/", stateless_http=True,
                                       json_response=True, transport_security=security)
