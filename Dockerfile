@@ -1,7 +1,7 @@
 # --- Étape 1 : LibreDWG (conversion DWG → DXF), compilé depuis les sources GNU ---------------
 FROM python:3.12-slim AS libredwg
 ARG LIBREDWG_VERSION=0.15
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential curl xz-utils ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential pkg-config curl xz-utils ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 RUN curl -fsSL https://ftp.gnu.org/gnu/libredwg/libredwg-${LIBREDWG_VERSION}.tar.xz | tar xJ -C /tmp \
  && cd /tmp/libredwg-${LIBREDWG_VERSION} \
