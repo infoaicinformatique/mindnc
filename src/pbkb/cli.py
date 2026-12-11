@@ -148,9 +148,50 @@ def cmd_ingest(deadline: float | None = None, morning_summary: bool = False) -> 
     logging.info("Indexation terminée : %s", rep.summary())
     for e in rep.errors:
         logging.error("  %s", e)
+    try:
+        path = write_error_report("data", rep.summary(), rep.errors)
+        logging.info("Liste des erreurs : %s", path)
+    except Exception:
+        logging.exception("Écriture de la liste des erreurs en échec")
     if morning_summary and svc.facts is not None:
         publish_summary(svc, rep.summary(), rep.resolved_contradictions)
     return 1 if rep.errors else 0
+
+
+def _error_kind(err: str) -> str:
+    """Type d'une erreur « chemin: message », pour les regrouper (adresses et nombres retirés)."""
+    msg = err.split(": ", 1)[-1]
+    msg = re.sub(r"https?://\S+", "<url>", msg)
+    msg = re.sub(r"\s+for url\s+\S+", "", msg)
+    return re.sub(r"\s+", " ", msg).strip()[:90] or "erreur sans message"
+
+
+def write_error_report(data_dir, summary: str, errors: list[str], keep: int = 30,
+                       now: dt.datetime | None = None):
+    """Écrit la liste des fichiers en erreur, regroupés par type, dans <data>/ingest_errors.txt
+    (dernière indexation) et dans <data>/journal/ (historique des `keep` dernières)."""
+    from collections import Counter
+    from pathlib import Path
+
+    now = now or dt.datetime.now()
+    kinds = Counter(_error_kind(e) for e in errors)
+    lines = [f"Indexation du {now:%d/%m/%Y à %H:%M}", summary, ""]
+    if errors:
+        lines.append(f"{len(errors)} fichier(s) en erreur, par type :")
+        lines += [f"  {n:5d}  {k}" for k, n in kinds.most_common()]
+        lines += ["", "Détail (chemin : erreur) :"] + [f"  {e}" for e in sorted(errors)]
+    else:
+        lines.append("Aucun fichier en erreur.")
+    text = "\n".join(lines) + "\n"
+    data = Path(data_dir)
+    journal = data / "journal"
+    journal.mkdir(parents=True, exist_ok=True)
+    (journal / f"erreurs-{now:%Y%m%d-%H%M}.txt").write_text(text, encoding="utf-8")
+    for old in sorted(journal.glob("erreurs-*.txt"))[:-keep]:
+        old.unlink()
+    latest = data / "ingest_errors.txt"
+    latest.write_text(text, encoding="utf-8")
+    return latest
 
 
 def publish_summary(svc, ingest_summary: str, resolved: int) -> None:
