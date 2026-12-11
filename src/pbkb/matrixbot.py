@@ -32,10 +32,11 @@ HELP = ("Bonjour, je suis Atlas, l'assistant technique du Palm Beach. Posez-moi 
         "en message privé, écrivez simplement votre question.\n\n"
         "« État de l'index » : nombre de documents que vous pouvez interroger, et indexation en cours ou terminée.\n"
         "« Résume la base » ou « que contient le dossier … ? » : aperçu des thèmes couverts, d'après les titres.")
-HELP_MEMORY = ("\n\nMémoire : « retiens que… » pour me confier une préférence ou votre périmètre, "
-               "« ma mémoire » pour la relire, « oublie… » ou « oublie tout » pour l'effacer, "
-               "« nouveau sujet » pour changer de conversation. Votre note n'est partagée qu'avec vous "
-               "dans Nextcloud, et ne contient jamais d'extrait de document.")
+HELP_MEMORY = ("\n\nMémoire : je retiens ce que vous me dites de vous (rôle, sites, équipements suivis, "
+               "préférences), jamais le contenu des documents. « retiens que… » pour me confier quelque chose, "
+               "« ma mémoire » pour tout relire, « oublie… » ou « oublie tout » pour l'effacer, "
+               "« n'apprends plus » pour arrêter l'apprentissage, « nouveau sujet » pour changer de conversation. "
+               "Votre note n'est partagée qu'avec vous dans Nextcloud, où vous pouvez la corriger.")
 REFUSED = "Désolé, je ne réponds qu'aux comptes du Palm Beach."
 INDEX_STATUS_RE = re.compile(r"^\s*(?:[ée]tat|statut|avancement)\s+(?:de\s+(?:l['’]\s*|la\s+)?)?(?:index(?:ation)?|base)\b.*$"
                              r"|^\s*(?:index|indexation)\s*\??\s*$", re.I)
@@ -179,6 +180,8 @@ class Brain:
                                                (question, ""))
             text = self.ask(standalone, groups, uid, notify, user_context=context)
             self._memory(lambda: mem.record(msg.sender, uid, msg.room_id, groups, standalone))
+            if hasattr(mem, "learn"):  # en arrière-plan, à partir du seul message de la personne
+                self._memory(lambda: mem.learn(msg.sender, uid, question))
             if standalone != question:
                 text = f"_Compris : « {standalone} »_\n\n{text}"
             return text

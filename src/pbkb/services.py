@@ -151,10 +151,16 @@ class Services:
         if not self.s.memory_enabled:
             return None
         from .memory import MemoryService
+        from .memory_index import RecallIndex
 
+        index = None
+        if self.s.memory_collection:
+            index = RecallIndex(self.store.c, self.s.memory_collection, self.embedder.embed,
+                                self.embedder.embed_query)
         return MemoryService(self.nc, self.s.memory_dir, chat=lambda m: self.llm.chat(m, max_tokens=800),
                              ttl_minutes=self.s.memory_ttl_minutes, groups=self.s._list(self.s.memory_groups),
-                             editable=self.s.memory_editable)
+                             editable=self.s.memory_editable, index=index, auto=self.s.memory_auto,
+                             recall_k=self.s.memory_recall_k)
 
 
 _services: Services | None = None

@@ -149,6 +149,10 @@ class Settings(BaseSettings):
     memory_groups: str = ""  # groupes qui en bénéficient (vide = tout le monde)
     memory_ttl_minutes: int = 30  # « conversation en cours » oubliée après ce délai d'inactivité
     memory_editable: bool = True  # la personne peut modifier sa note
+    # Mémoire à long terme apprise de ses messages (jamais des documents ni des réponses), rappel hybride
+    memory_auto: bool = True
+    memory_collection: str = "pbkb_memoire"  # collection Qdrant des souvenirs, filtrée par personne
+    memory_recall_k: int = 6  # souvenirs rappelés au plus par question
 
     @staticmethod
     def _list(v: str) -> list[str]:
