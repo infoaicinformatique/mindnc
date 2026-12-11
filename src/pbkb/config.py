@@ -178,6 +178,9 @@ class Settings(BaseSettings):
     # --- Créneau de nuit ------------------------------------------------
     night_start: str = "00:30"
     night_end: str = "06:00"
+    # Après un échec (IA-Station ou Nextcloud injoignable…), nouvel essai au bout de ce délai,
+    # tant que le créneau est ouvert.
+    night_retry_minutes: int = 10
     timezone: str = "Europe/Paris"
 
     @property

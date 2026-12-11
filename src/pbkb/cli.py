@@ -170,6 +170,29 @@ def publish_summary(svc, ingest_summary: str, resolved: int) -> None:
             logging.exception("Dépôt du résumé dans Nextcloud en échec")
 
 
+def run_night_slot(ingest, deadline: float, retry_s: float, now=time.time, sleep=time.sleep) -> bool:
+    """Lance l'indexation de nuit et la relance après un échec (IA-Station injoignable, Nextcloud
+    indisponible…) tant qu'il reste assez de temps avant `deadline`. Renvoie True si elle a abouti."""
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            ingest(deadline)
+            if attempt > 1:
+                logging.info("Indexation de nuit réussie à la tentative %d", attempt)
+            return True
+        except Exception as e:
+            if attempt == 1:
+                logging.exception("Indexation de nuit en échec")
+            else:
+                logging.error("Indexation de nuit en échec (tentative %d) : %s", attempt, e)
+            if deadline - now() <= retry_s:
+                logging.error("Plus assez de temps dans le créneau : abandon jusqu'à la nuit prochaine")
+                return False
+            logging.info("Nouvel essai dans %d min", round(retry_s / 60))
+            sleep(retry_s)
+
+
 def cmd_night() -> None:
     s = get_settings()
     tz = ZoneInfo(s.timezone)
@@ -181,11 +204,9 @@ def cmd_night() -> None:
             time.sleep(min((a - now).total_seconds(), 3600))
             continue
         logging.info("Créneau de nuit ouvert jusqu'à %s", b.time())
-        try:
-            # marge de 10 min pour relever les contradictions et écrire le résumé avant la fin du créneau
-            cmd_ingest(deadline=b.timestamp() - 600, morning_summary=True)
-        except Exception:
-            logging.exception("Indexation de nuit en échec")
+        # marge de 10 min pour relever les contradictions et écrire le résumé avant la fin du créneau
+        run_night_slot(lambda deadline: cmd_ingest(deadline=deadline, morning_summary=True),
+                       b.timestamp() - 600, max(60, s.night_retry_minutes * 60))
         time.sleep(max(60, (b - dt.datetime.now(tz)).total_seconds()))
 
 
