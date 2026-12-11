@@ -43,6 +43,8 @@ def _cached_ocr(svc):
 
 
 def build_processors(svc) -> Processors:
+    from .cad import converter_version
+
     s = svc.s
     return Processors(
         ocr=_cached_ocr(svc) if svc.vlm and s.vlm_for("ocr") else None,
@@ -50,7 +52,7 @@ def build_processors(svc) -> Processors:
         video_vision=svc.video_vlm.describe_image if svc.video_vision_enabled() else None,
         videos=svc.video_vision_enabled(),
         transcribe=(lambda audio, name: svc.asr.transcribe(audio, name, s.asr_language)) if svc.asr else None,
-        dwg_cmd=s.dwg_converter_cmd, chunk_size=s.chunk_size, overlap=s.chunk_overlap,
+        dwg_cmd=s.dwg_converter_cmd, cad_tool=converter_version(s.dwg_converter_cmd), chunk_size=s.chunk_size, overlap=s.chunk_overlap,
         min_native_chars=s.min_native_chars, dpi=s.ocr_dpi, cad_dpi=s.cad_render_dpi,
         segment_seconds=s.audio_segment_seconds, frame_every=s.video_frame_every,
         max_frames=s.video_max_frames, max_file_mb=s.max_file_mb,
@@ -299,7 +301,9 @@ def cmd_check() -> int:
          else "désactivées (PBKB_VIDEO_VLM_MODEL vide et « videos » absent de PBKB_VLM_USES)")
     step("ffmpeg", lambda: shutil.which("ffmpeg") or _fail("introuvable"))
     dwg_bin = svc.s.dwg_converter_cmd.split()[0]
-    step("Convertisseur DWG", lambda: shutil.which(dwg_bin) or _fail(f"introuvable : {dwg_bin}"))
+    from .cad import converter_version
+    step("Convertisseur DWG", lambda: (shutil.which(dwg_bin) and converter_version(svc.s.dwg_converter_cmd))
+         or _fail(f"introuvable : {dwg_bin}"))
     return 0 if ok else 1
 
 

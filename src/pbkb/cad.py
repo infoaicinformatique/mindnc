@@ -196,6 +196,32 @@ def extract_dxf(path: Path, vision: Callable[[bytes, str], str] | None = None, d
 _TEXT_KEYS = ("text_value", "text", "default_value", "tag", "prompt")
 
 
+def converter_version(command: str) -> str:
+    """Signature du convertisseur DWG (commande + version de LibreDWG si disponible) : quand elle
+    change, les plans jugés illisibles sont retentés."""
+    try:
+        out = subprocess.run(["dwgread", "--version"], capture_output=True, text=True, timeout=30)
+        version = (out.stdout or out.stderr).strip().splitlines()[0] if (out.stdout or out.stderr).strip() else ""
+    except (OSError, subprocess.TimeoutExpired):
+        version = ""
+    return f"{command} | {version}".strip(" |")
+
+
+_DWG_VERSIONS = {"AC1012": "R13", "AC1014": "R14", "AC1015": "AutoCAD 2000", "AC1018": "AutoCAD 2004",
+                 "AC1021": "AutoCAD 2007", "AC1024": "AutoCAD 2010", "AC1027": "AutoCAD 2013",
+                 "AC1032": "AutoCAD 2018"}
+
+
+def dwg_version(dwg: Path) -> str:
+    """Version du format DWG lue dans les 6 premiers octets (AC1032 = AutoCAD 2018…)."""
+    try:
+        with open(dwg, "rb") as fh:
+            magic = fh.read(6).decode("ascii", errors="replace")
+    except OSError:
+        return "version inconnue"
+    return f"{magic} {_DWG_VERSIONS[magic]}" if magic in _DWG_VERSIONS else f"en-tête {magic!r}"
+
+
 def dwg_texts(dwg: Path, timeout: int = 600, max_chars: int = 400_000) -> list[str]:
     """Textes d'un DWG lus directement par LibreDWG (dwgread -O JSON), sans passer par le DXF.
 
@@ -206,11 +232,12 @@ def dwg_texts(dwg: Path, timeout: int = 600, max_chars: int = 400_000) -> list[s
 
     out = dwg.with_suffix(".json")
     try:
-        subprocess.run(["dwgread", "-O", "JSON", "-o", str(out), str(dwg)], capture_output=True, timeout=timeout)
+        res = subprocess.run(["dwgread", "-O", "JSON", "-o", str(out), str(dwg)], capture_output=True, timeout=timeout)
     except (FileNotFoundError, subprocess.TimeoutExpired) as e:
         raise ConversionError(f"lecture DWG directe impossible : {e}") from e
     if not out.exists() or out.stat().st_size == 0:
-        raise ConversionError("lecture DWG directe en échec")
+        detail = (res.stderr or b"").decode("utf-8", errors="replace").strip()[-300:]
+        raise ConversionError(f"lecture DWG directe en échec (code {res.returncode})" + (f" : {detail}" if detail else ""))
     raw = out.read_bytes().decode("utf-8", errors="replace")
     # LibreDWG écrit « nan » / « -nan » / « inf » pour des coordonnées invalides : ce n'est pas du JSON
     raw = re.sub(r"(?<=[:\[,\s])-?(?:nan|inf)(?=[,\]\s}])", "null", raw)
@@ -256,9 +283,13 @@ def extract_dwg(dwg: Path, out_dir: Path, command: str, vision: Callable[[bytes,
             return extract_dxf(dwg_to_dxf(dwg, out_dir, cmd), vision, dpi)
         except Exception as e:
             errors.append(f"{type(e).__name__}: {e}"[:200])
-    texts = dwg_texts(dwg)
+    try:
+        texts = dwg_texts(dwg)
+    except ConversionError as e:
+        errors.append(str(e)[:300])
+        texts = []
     if not texts:
-        raise ConversionError("plan illisible : " + " | ".join(errors))
+        raise ConversionError(f"plan illisible ({dwg_version(dwg)}) : " + " | ".join(errors))
     log.warning("plan lu en mode texte seul (%s) : %s", errors[-1][:120], dwg.name)
     return [Page(1, _safe("Plan AutoCAD — textes du dessin (lecture simplifiée)\n\n" + "\n".join(texts)),
                  "dwg-texte", "textes du plan")]
