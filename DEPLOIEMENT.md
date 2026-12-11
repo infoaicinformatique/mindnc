@@ -92,11 +92,18 @@ Avec un annuaire AD, l'identifiant interne Nextcloud est l'objectGUID (`occ ldap
 `PBKB_MEMORY_ENABLED=true` donne à Atlas une mémoire **par personne** :
 
 - **« À retenir »** contient uniquement ce que la personne demande (« Atlas, retiens que je gère le site Croisette »). Les commandes sont « ma mémoire », « oublie … », « oublie tout » et « nouveau sujet ».
-- **« Conversation en cours »** contient ses dernières questions, qui permettent de comprendre « et pour le Riviera ? ». Elle est oubliée après `PBKB_MEMORY_TTL_MINUTES`, et elle est propre à un salon. Elle est effacée si les groupes de la personne changent.
+- **« Souvenirs »** est la mémoire à long terme, apprise automatiquement (`PBKB_MEMORY_AUTO=true`) : après chaque réponse, en arrière-plan, le modèle local relève au plus 3 faits durables **sur la personne** (rôle, sites, locaux ou équipements suivis, chantiers en cours, préférences de réponse), **à partir de son seul message**, jamais des réponses ni des documents. Les secrets (mots de passe, codes) et les données sensibles sont écartés. Un fait déjà connu n'est pas répété ; un quasi-doublon est remplacé par la version la plus récente. Chaque souvenir est daté et visible dans la note, où la personne peut le corriger ou le supprimer.
+- **Rappel** : à chaque question, les souvenirs utiles (au plus `PBKB_MEMORY_RECALL_K`) sont choisis par similarité (collection Qdrant `PBKB_MEMORY_COLLECTION`, filtrée par personne), mots communs et fraîcheur, puis donnés au modèle comme contexte, jamais comme source. La note reste la référence : la collection en est une copie, resynchronisée à chaque lecture (une ligne supprimée dans Nextcloud disparaît de l'index).
+- **Commandes** : « ma mémoire » (tout relire), « oublie … » (retire ce qui contient ce texte), « oublie tout » (vide la note et l'index), « n'apprends plus » / « apprends à nouveau » (droit d'opposition), « nouveau sujet ».
+- **Conversation en cours** contient ses dernières questions, qui permettent de comprendre « et pour le Riviera ? ». Elle est oubliée après `PBKB_MEMORY_TTL_MINUTES`, et elle est propre à un salon. Elle est effacée si les groupes de la personne changent.
 
 Chaque note est un fichier Markdown, `PBKB_MEMORY_DIR/<prenom.nom>.md`, dans l'espace du compte de service. Il n'est partagé (modifiable par défaut) qu'avec la personne, lisible dans Nextcloud ou dans Obsidian. Le bot choisit la note d'après le compte Matrix, et ignore une note dont l'`uid` n'est pas celui de la personne. **La note ne contient jamais de réponse ni d'extrait de document** : elle sert à reformuler la question, et la réponse reste construite à partir des seuls documents autorisés. Les préférences ne sont jamais transmises à Claude. `PBKB_MEMORY_GROUPS` limite la mémoire à certains groupes.
 
-À savoir (RGPD) : le compte de service et les administrateurs Nextcloud peuvent lire ces notes. Il faut en informer les utilisateurs.
+**Isolation** : une note par compte Matrix, vérifiée par l'identifiant Nextcloud (`uid`) ; chaque souvenir indexé porte cet `uid`, la recherche Qdrant est filtrée dessus puis revérifiée à la lecture.
+
+**Hermes et autres clients MCP** : outils `memoire_rappel`, `memoire_retenir`, `memoire_lire`, `memoire_oublier`, limités à la personne indiquée par `memoire: "@prenom.nom:serveur"` dans l'entrée du jeton (`pbkb mcp-token --name … --groups … --memoire @prenom.nom:serveur`). Sans `memoire`, ils refusent.
+
+À savoir (RGPD) : le compte de service et les administrateurs Nextcloud peuvent lire ces notes. Il faut en informer les utilisateurs (finalité : adapter les réponses ; droit d'accès, de rectification, d'effacement et d'opposition par les commandes ci-dessus ou en modifiant la note).
 
 ## Activer la lecture des scans (OCR) après coup
 

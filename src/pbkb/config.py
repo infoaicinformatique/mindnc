@@ -149,6 +149,10 @@ class Settings(BaseSettings):
     memory_groups: str = ""  # groupes qui en bénéficient (vide = tout le monde)
     memory_ttl_minutes: int = 30  # « conversation en cours » oubliée après ce délai d'inactivité
     memory_editable: bool = True  # la personne peut modifier sa note
+    # Mémoire à long terme apprise de ses messages (jamais des documents ni des réponses), rappel hybride
+    memory_auto: bool = True
+    memory_collection: str = "pbkb_memoire"  # collection Qdrant des souvenirs, filtrée par personne
+    memory_recall_k: int = 6  # souvenirs rappelés au plus par question
 
     @staticmethod
     def _list(v: str) -> list[str]:
@@ -174,6 +178,11 @@ class Settings(BaseSettings):
     # Autres adresses par lesquelles on joint le serveur MCP (ex. « 192.168.4.20:* » pour Open WebUI
     # sur le réseau local), séparées par des virgules. Vide = nom public et machine locale seulement.
     mcp_allowed_hosts: str = ""
+    # Taille totale (caractères) des extraits renvoyés par l'outil MCP search_documents. Les clients
+    # (Open WebUI, Hermes) empilent les résultats de plusieurs appels dans le prompt : au-delà, le modèle
+    # local (32k jetons) refuse la requête. ~16 000 caractères ≈ 5 000 jetons par appel.
+    mcp_max_chars: int = 16000
+    mcp_max_results: int = 12
 
     # --- Créneau de nuit ------------------------------------------------
     night_start: str = "00:30"
