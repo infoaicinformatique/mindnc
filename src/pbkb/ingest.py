@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+import httpx
+
 from .acl import Acl
 from .cad import extract_dwg, dwg_to_dxf, extract_dxf
 from .extract import Page, chunk_pages, extract_pdf
@@ -208,6 +210,12 @@ def check_embedding_model(store: Store, embedder, state: State) -> str:
     return reason
 
 
+class ServiceUnreachable(RuntimeError):
+    """IA-Station ou Nextcloud ne répond plus pendant l'indexation : inutile d'essayer les fichiers
+    suivants (chacun attendrait le délai de connexion). L'appelant peut relancer plus tard ; les
+    fichiers déjà indexés sont conservés dans l'état et ne seront pas retraités."""
+
+
 def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: Acl, state: State,
                roots: list[str], proc: Processors, deadline: float | None = None, status=None) -> Report:
     """status : StatusWriter facultatif (progression lisible dans le chat, « état de l'index »)."""
@@ -237,6 +245,7 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
     order = sorted(present.items(), key=lambda kv: (KIND_ORDER[kind_of(kv[1].path, proc.fiche_dirs)], kv[1].path))
     if status:
         status.start(len(order))
+    unreachable: Exception | None = None
     for done, (fid, f) in enumerate(order):
         if status:
             status.step(rep.indexed, len(rep.errors), done)
@@ -311,9 +320,19 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
         except DeadlineReached:
             rep.stopped_by_deadline = True
             break
+        except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+            log.error("service injoignable sur %s (%s) : indexation interrompue", f.path, e)
+            rep.errors.append(f"{f.path}: {e}")
+            unreachable = e
+            break
         except Exception as e:  # un fichier en erreur ne bloque pas les autres
             log.exception("échec sur %s", f.path)
             rep.errors.append(f"{f.path}: {e}")
+    if unreachable is not None:
+        if status:
+            status.step(rep.indexed, len(rep.errors), done, force=True)
+            status.finish()
+        raise ServiceUnreachable(f"service injoignable : {unreachable}") from unreachable
     if proc.facts:
         rep.new_contradictions, rep.resolved_contradictions = proc.facts.store.refresh_contradictions()
     if status:
