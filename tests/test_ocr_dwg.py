@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -73,3 +74,64 @@ def test_dwg_texts_tolere_nan(tmp_path, monkeypatch):
                                          '"text_value": "TGBT\\\\PSalle"}, {"text": "TGBT\\\\PSalle"}]}')
     monkeypatch.setattr(cad.subprocess, "run", fake_run)
     assert cad.dwg_texts(dwg) == ["TGBT Salle"]  # nan toléré, texte dédoublonné, \P (saut MTEXT) retiré
+
+
+def test_extract_dwg_keeps_every_cause(tmp_path, monkeypatch):
+    """Plan illisible : le message garde les causes des trois essais et la version du DWG."""
+    dwg = tmp_path / "plan.dwg"; dwg.write_bytes(b"AC1032" + b"\0" * 20)
+    out = tmp_path / "dxf"; out.mkdir()
+    n = iter(range(1, 3))
+    monkeypatch.setattr(cad, "dwg_to_dxf", lambda *a: (_ for _ in ()).throw(cad.ConversionError(f"essai {next(n)}")))
+
+    def fake_run(args, **kw):
+        return SimpleNamespace(returncode=1, stderr=b"ERROR 0x40 section map invalide")
+    monkeypatch.setattr(cad.subprocess, "run", fake_run)
+    with pytest.raises(cad.ConversionError) as e:
+        cad.extract_dwg(dwg, out, "dwg2dxf --as r2018 -y -o {output} {input}")
+    msg = str(e.value)
+    assert "AC1032 AutoCAD 2018" in msg and "essai 1" in msg and "essai 2" in msg
+    assert "lecture DWG directe en échec (code 1) : ERROR 0x40 section map invalide" in msg
+
+
+def test_dwg_version(tmp_path):
+    p = tmp_path / "a.dwg"
+    p.write_bytes(b"AC1027xxxx")
+    assert cad.dwg_version(p) == "AC1027 AutoCAD 2013"
+    p.write_bytes(b"%PDF-1")
+    assert cad.dwg_version(p) == "en-tête '%PDF-1'"
+
+
+def _dwg_nc():
+    return FakeNextcloud({"/KB/Plans/a.dwg": ("e1", b"AC1032 contenu"),
+                          "/KB/Plans/vide.pdf": ("e1", b""),
+                          "/KB/Plans/ok.pdf": ("e1", make_pdf(["Salon Croisette hauteur 4,20 m"]))})
+
+
+def test_unreadable_plan_and_empty_file_set_aside(tmp_path, store, acl, monkeypatch):
+    """Plan illisible signalé une fois puis mis de côté ; fichier vide compté à part, sans erreur.
+    Les deux sont retentés si le fichier change dans Nextcloud, et le plan si le convertisseur change."""
+    import pbkb.ingest as ing
+
+    tries = []
+
+    def fake_dwg(*a, **kw):
+        tries.append(1)
+        raise cad.ConversionError("plan illisible (AC1032 AutoCAD 2018) : …")
+    monkeypatch.setattr(ing, "extract_dwg", fake_dwg)
+    nc, state = _dwg_nc(), lambda: State(tmp_path / "s.json")
+    proc = Processors(chunk_size=400, overlap=50, min_native_chars=20, dpi=72, cad_tool="libredwg 0.13.3")
+
+    rep = run_ingest(nc, store, FakeEmbedder(), acl, state(), ["/KB"], proc)
+    assert rep.indexed == 1 and rep.empty == 1 and rep.unreadable == 1 and len(rep.errors) == 1
+    assert "1 fichiers vides" in rep.summary() and "1 plan(s) illisible(s)" in rep.summary()
+
+    rep = run_ingest(nc, store, FakeEmbedder(), acl, state(), ["/KB"], proc)  # nuit suivante : rien à refaire
+    assert rep.unchanged == 3 and not rep.errors and len(tries) == 1
+
+    nc.files["/KB/Plans/vide.pdf"] = ("e2", make_pdf(["Plan renvoyé dans Nextcloud"]))
+    rep = run_ingest(nc, store, FakeEmbedder(), acl, state(), ["/KB"], proc)
+    assert rep.indexed == 1 and rep.empty == 0 and len(tries) == 1
+
+    proc.cad_tool = "libredwg 0.15"  # LibreDWG mis à jour : le plan est retenté
+    rep = run_ingest(nc, store, FakeEmbedder(), acl, state(), ["/KB"], proc)
+    assert len(tries) == 2 and rep.unreadable == 1

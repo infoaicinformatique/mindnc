@@ -109,3 +109,26 @@ def test_ingest_office_files_and_answer(tmp_path, store, acl):
 def test_extract_office_dispatch(tmp_path):
     assert extract_office(make_docx(tmp_path / "x.docx"))[0].loc == "début du document"
     assert extract_office(make_xlsx(tmp_path / "x.xlsx"))[0].loc == "feuille Inventaire"
+
+
+def _break_styles(path):
+    """Remplace xl/styles.xml par une feuille de styles que openpyxl refuse (deux arrêts de dégradé
+    à la même position, comme « progetti Contract 2021_2024.xlsx »)."""
+    import zipfile
+
+    bad = ('<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fills count="1">'
+           '<fill><gradientFill><stop position="0"><color rgb="FF000000"/></stop>'
+           '<stop position="0"><color rgb="FFFFFFFF"/></stop></gradientFill></fill></fills></styleSheet>')
+    broken = path.with_name("casse.xlsx")
+    with zipfile.ZipFile(path) as src, zipfile.ZipFile(broken, "w") as dst:
+        for item in src.infolist():
+            dst.writestr(item, bad if item.filename == "xl/styles.xml" else src.read(item.filename))
+    return broken
+
+
+def test_xlsx_bad_stylesheet_read_without_styles(tmp_path):
+    broken = _break_styles(make_xlsx(tmp_path / "inv.xlsx"))
+    with pytest.raises(ValueError, match="stylesheet"):
+        openpyxl.load_workbook(str(broken), read_only=True)  # le cas réel : openpyxl refuse le classeur
+    pages = extract_xlsx(broken)
+    assert "SW-B2 | Aruba 6100 | 10.0.12.5" in pages[0].text

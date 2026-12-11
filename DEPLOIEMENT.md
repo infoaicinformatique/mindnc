@@ -104,6 +104,8 @@ Avec `PBKB_VLM_MODEL` renseigné et `PBKB_VLM_USES=ocr`, seule la lecture des pa
 
 Les plans AutoCAD que la conversion DXF ne permet pas de relire sont repris avec la conversion « minimale » de LibreDWG (`-m`), puis, en dernier recours, par lecture directe de leurs textes (`dwgread -O JSON`). Leurs sources sont alors signalées « textes du plan, lecture simplifiée ».
 
+Un plan qui reste illisible après ces trois essais est signalé une fois dans les erreurs, avec la version du DWG (`AC1032 AutoCAD 2018`…) et la cause de chaque essai, puis mis de côté. Il est retenté seulement s'il change dans Nextcloud ou si la version de LibreDWG change (image reconstruite). Les fichiers vides (0 octet) dans Nextcloud sont comptés à part (« fichiers vides ») et retentés seulement s'ils changent.
+
 ## OCR : cache, relecture et comparatif de modèles
 
 Le texte OCR de chaque page est gardé dans `data/ocr_cache` (clé : image de la page + modèle). Une réindexation complète, par exemple après un changement de modèle d'embeddings, ne relit donc pas les scans : rien n'est payé deux fois avec un OCR en ligne. `PBKB_OCR_CACHE_DIR=` (vide) désactive le cache.

@@ -120,10 +120,29 @@ def extract_doc(path: Path, timeout: int = 120) -> list[Page]:
 
 # -------------------------------------------------------------------------------- Excel
 
+def _without_styles(path: Path) -> Path:
+    """Copie du classeur sans sa feuille de styles (xl/styles.xml) : openpyxl refuse certains
+    classeurs dont les styles sont mal formés, alors que leurs données sont lisibles."""
+    import zipfile
+
+    out = path.with_name(path.stem + ".sans-styles.xlsx")
+    with zipfile.ZipFile(path) as src, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.infolist():
+            if item.filename != "xl/styles.xml":
+                dst.writestr(item, src.read(item.filename))
+    return out
+
+
 def extract_xlsx(path: Path, max_rows: int = MAX_SHEET_ROWS) -> list[Page]:
     import openpyxl
 
-    wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
+    try:
+        wb = openpyxl.load_workbook(str(path), read_only=True, data_only=True)
+    except ValueError as e:
+        if "stylesheet" not in str(e):
+            raise
+        log.warning("styles Excel illisibles, classeur relu sans mise en forme : %s", path.name)
+        wb = openpyxl.load_workbook(str(_without_styles(path)), read_only=True, data_only=True)
     pages = []
     try:
         for ws in wb.worksheets:

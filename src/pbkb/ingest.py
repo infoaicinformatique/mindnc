@@ -20,7 +20,7 @@ from typing import Callable
 import httpx
 
 from .acl import Acl
-from .cad import extract_dwg, dwg_to_dxf, extract_dxf
+from .cad import ConversionError, extract_dwg, dwg_to_dxf, extract_dxf
 from .extract import Page, chunk_pages, extract_pdf
 from .fiches import fiche_facts, fiche_pages, parse_fiche
 from .media import AUDIO_EXT, VIDEO_EXT, DeadlineReached, extract_media
@@ -60,6 +60,7 @@ class Processors:
     videos: bool = True  # False : aucune description des images des vidéos (seul le son est transcrit)
     transcribe: Callable[[bytes, str], dict] | None = None
     dwg_cmd: str = "dwg2dxf --as r2018 -y -o {output} {input}"
+    cad_tool: str = ""  # version du convertisseur DWG : un plan mis de côté est retenté si elle change
     chunk_size: int = 1200
     overlap: int = 200
     min_native_chars: int = 40
@@ -95,6 +96,8 @@ class Report:
     deleted: int = 0
     skipped_pages: int = 0
     too_big: int = 0
+    empty: int = 0  # fichiers de 0 octet : rien à indexer, retentés seulement s'ils changent
+    unreadable: int = 0  # plans illisibles mis de côté : retentés seulement s'ils changent
     rebuilt: str = ""  # raison d'une reconstruction complète de l'index (changement de modèle)
     new_contradictions: int = 0
     resolved_contradictions: int = 0
@@ -108,7 +111,9 @@ class Report:
         s = (f"index reconstruit ({self.rebuilt}) ; " if self.rebuilt else "") + (f"{self.seen} fichiers vus, {self.indexed} indexés ({kinds or 'aucun'}), {self.unchanged} inchangés, "
              f"{self.acl_updated} droits mis à jour, {self.deleted} retirés, "
              f"{self.skipped_pages} pages scannées non lues (OCR désactivé), "
-             f"{self.too_big} fichiers trop volumineux, {len(self.errors)} erreurs")
+             f"{self.too_big} fichiers trop volumineux, {self.empty} fichiers vides, {len(self.errors)} erreurs")
+        if self.unreadable:
+            s += f" (dont {self.unreadable} plan(s) illisible(s), retenté(s) seulement s'ils changent)"
         if self.fact_status:
             s += "; valeurs relevées : " + ", ".join(f"{n} {k}" for k, n in sorted(self.fact_status.items()))
         if self.new_contradictions or self.resolved_contradictions:
@@ -270,7 +275,8 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
                     continue
             except Exception:
                 log.exception("contrôle des pages scannées impossible, fichier retraité : %s", f.path)
-        if known and known["etag"] == f.etag and known.get("caps", caps) == caps:
+        retry_plan = bool(known and known.get("unreadable") and known.get("converter", "") != proc.cad_tool)
+        if known and known["etag"] == f.etag and known.get("caps", caps) == caps and not retry_plan:
             if known.get("groups") != groups or known.get("path") != f.path:
                 store.set_groups(fid, groups)
                 if proc.facts:
@@ -285,12 +291,34 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
             rep.too_big += 1
             log.warning("ignoré (trop volumineux, %d Mo) : %s", f.size // 2**20, f.path)
             continue
+        def set_aside(**why) -> None:
+            """Fichier mis de côté (vide, plan illisible) : noté avec son etag pour n'être retenté que
+            s'il change dans Nextcloud (ou si les capacités d'extraction changent)."""
+            store.delete_file(fid)
+            if proc.facts:
+                proc.facts.store.delete_file(fid)
+            state.files[fid] = {"etag": f.etag, "path": f.path, "groups": groups, "kind": kind, "caps": caps,
+                                "chunks": 0, "pages": 0, "skipped": 0, "ocr_pages": 0, **why}
+            state.save()
+
         try:
             deadline_check()
             with tempfile.TemporaryDirectory(prefix="pbkb-") as tmp:
                 local = Path(tmp) / Path(f.path).name
                 nc.download_to(f.path, local)
-                pages = extract_file(kind, local, proc, deadline_check)
+                if local.stat().st_size == 0:
+                    log.warning("fichier vide dans Nextcloud (0 octet), ignoré : %s", f.path)
+                    set_aside(empty=True)
+                    rep.empty += 1
+                    continue
+                try:
+                    pages = extract_file(kind, local, proc, deadline_check)
+                except ConversionError as e:
+                    if kind != "cad":
+                        raise
+                    set_aside(unreadable=str(e)[:500], converter=proc.cad_tool)
+                    rep.unreadable += 1
+                    raise  # signalé une fois dans les erreurs, puis mis de côté
             rep.skipped_pages += sum(1 for p in pages if p.method == "skipped")
             chunks = chunk_pages(pages, proc.chunk_size, proc.overlap)
             store.delete_file(fid)
