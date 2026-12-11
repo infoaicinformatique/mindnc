@@ -178,6 +178,11 @@ class Settings(BaseSettings):
     # Autres adresses par lesquelles on joint le serveur MCP (ex. « 192.168.4.20:* » pour Open WebUI
     # sur le réseau local), séparées par des virgules. Vide = nom public et machine locale seulement.
     mcp_allowed_hosts: str = ""
+    # Taille totale (caractères) des extraits renvoyés par l'outil MCP search_documents. Les clients
+    # (Open WebUI, Hermes) empilent les résultats de plusieurs appels dans le prompt : au-delà, le modèle
+    # local (32k jetons) refuse la requête. ~16 000 caractères ≈ 5 000 jetons par appel.
+    mcp_max_chars: int = 16000
+    mcp_max_results: int = 12
 
     # --- Créneau de nuit ------------------------------------------------
     night_start: str = "00:30"

@@ -190,3 +190,12 @@ def test_mcp_memoire_de_la_seule_personne_du_jeton():
     assert found == (mem, "jean.dupont")
     svc.memory = None
     assert memory_for(svc, JEAN) is None  # mémoire désactivée
+
+
+def test_mcp_extraits_tenus_dans_le_budget():
+    from pbkb.mcp_server import budget
+
+    res = [{"document": f"d{i}", "text": "mot " * 500} for i in range(30)]  # 30 × 2 000 caractères
+    out = budget(res, 5000)
+    assert sum(len(r["text"]) for r in out) <= 5000 + 10 and [r["document"] for r in out] == ["d0", "d1", "d2"]
+    assert out[-1]["text"].endswith("[…]") and budget(res[:1], 5000) == res[:1]

@@ -60,6 +60,21 @@ def _caller_groups() -> list[str]:
     return list((at.claims or {}).get("groups", []))
 
 
+def budget(results: list[dict], max_chars: int) -> list[dict]:
+    """Garde les extraits les mieux classés tant que leur texte tient dans le budget ; le dernier est
+    tronqué plutôt qu'omis. Évite qu'un client dépasse le contexte du modèle local en empilant les résultats."""
+    out, left = [], max_chars
+    for r in results:
+        if left < 200:
+            break
+        text = r["text"]
+        if len(text) > left:
+            text = text[:left].rsplit(" ", 1)[0] + " […]"
+        out.append({**r, "text": text})
+        left -= len(text)
+    return out
+
+
 def _caller_memory() -> str:
     at = get_access_token()
     return str((at.claims or {}).get("memoire", "")) if at is not None else ""
@@ -106,11 +121,12 @@ def build_mcp(services: Services | None = None) -> MCPServer:
         from .answer import query_vector
 
         vec = query_vector(svc.embedder, query)
-        return [
+        hits = svc.store.search(vec, groups, max(1, min(limit, svc.s.mcp_max_results)))
+        return budget([
             {"document": h.name, "path": h.path, "page": h.page, "link": h.link,
              "ocr": h.method == "ocr", "score": round(h.score, 4), "text": redact(h.text)[0]}
-            for h in svc.store.search(vec, groups, max(1, min(limit, 30)))
-        ]
+            for h in hits
+        ], svc.s.mcp_max_chars)
 
     @mcp.tool()
     def ask(question: str) -> str:
