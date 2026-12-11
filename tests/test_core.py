@@ -126,8 +126,10 @@ def test_nextcloud_webdav_walk_and_groups():
         ("/KB/", True, "", ""), ("/KB/Plans%20salle/", True, "", ""), ("/KB/a.pdf", False, "x1", "11")]))
     respx.route(method="PROPFIND", url=f"{base}/KB/Plans%20salle").mock(return_value=ms([
         ("/KB/Plans%20salle/", True, "", ""), ("/KB/Plans%20salle/b%C3%A9.pdf", False, "x2", "12")]))
-    respx.get("https://cloud.test/ocs/v1.php/cloud/users/ada/groups").mock(return_value=httpx.Response(
-        200, json={"ocs": {"meta": {"statuscode": 100}, "data": {"groups": ["kb-tous", "technique"]}}}))
+    # La fiche du compte liste tous les groupes, même ceux que le compte de service n'administre pas
+    respx.get("https://cloud.test/ocs/v1.php/cloud/users/ada").mock(return_value=httpx.Response(
+        200, json={"ocs": {"meta": {"statuscode": 100},
+                           "data": {"id": "ada", "groups": ["kb-tous", "technique"]}}}))
 
     nc = NextcloudClient(s)
     files = sorted(nc.walk("/KB"), key=lambda f: f.path)
