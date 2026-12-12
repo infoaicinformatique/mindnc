@@ -62,7 +62,9 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
   - chaque envoi est journalisé dans `data/claude_audit.jsonl` (qui, quand, quels documents, combien de masquages), sans le texte ;
   - si Claude est indisponible, la réponse est produite en local.
 
-**Limites connues** : une valeur en désaccord n'est pas relue automatiquement les nuits suivantes. Il faut la trancher dans une fiche, ou modifier le document pour qu'il soit retraité. Le rapprochement des équipements se fait par leur nom normalisé, d'où l'intérêt des alias dans les fiches (`alias: [SW-B2]`).
+- **Relecture des désaccords** : les nuits suivantes, une valeur restée en désaccord est relue sur l'image de sa page, avec la question précise (« adresse IP de SW-B2 ? ») : image entière, zooms plus fins (3 × 3) et second modèle de vision. Deux lectures d'accord à la majorité tranchent (« confirmée », ou « exacte » si elle rejoint le DXF). Sinon elle est relue la nuit suivante, 3 nuits au plus (`PBKB_VOTE_REREAD_MAX_TRIES`), 40 valeurs par nuit au plus (`PBKB_VOTE_REREAD_MAX_VALUES`). Une valeur déjà tranchée par une fiche validée n'est pas relue.
+
+**Limites connues** : une valeur toujours sans majorité après les relectures reste à trancher dans une fiche, ou en corrigeant le document (il est alors retraité). La relecture concerne les PDF et les vues de plans ; elle passe après l'indexation de la nuit, donc seulement s'il reste du temps avant 6 h. Le rapprochement des équipements se fait par leur nom normalisé, d'où l'intérêt des alias dans les fiches (`alias: [SW-B2]`).
 
 ## Architecture
 

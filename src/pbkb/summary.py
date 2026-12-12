@@ -49,8 +49,11 @@ def build_summary(facts: FactStore, ingest_summary: str, resolved: int, allowed_
         lines.append(f"## {len(disagreements)} valeur(s) lue(s) différemment selon les lectures (vote sans majorité)")
         for r in disagreements[:max_items]:
             alts = ", ".join(json.loads(r["alternatives"] or "[]"))
-            lines.append(f"- {r['entity']} — {r['attribute']} : {r['value']} ou {alts} ({r['name']}, {r['loc']})")
-        lines.append("")
+            tries = r["retries"] or 0
+            note = f", relue {tries} fois sans majorité" if tries else ""
+            lines.append(f"- {r['entity']} — {r['attribute']} : {r['value']} ou {alts} ({r['name']}, {r['loc']}{note})")
+        lines += ["", "Ces valeurs sont relues automatiquement les nuits suivantes (question ciblée, zooms fins) ; "
+                      "celles qui restent sans majorité sont à trancher dans une fiche.", ""]
     return "\n".join(lines).rstrip() + "\n"
 
 

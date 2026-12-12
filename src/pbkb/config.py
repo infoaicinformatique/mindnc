@@ -128,6 +128,9 @@ class Settings(BaseSettings):
     vlm2_model: str = ""
     vote_zoom: bool = True
     vote_max_image_pages: int = 30
+    # Relecture ciblée des valeurs en désaccord, les nuits suivantes (0 = jamais relues)
+    vote_reread_max_tries: int = 3
+    vote_reread_max_values: int = 40  # valeurs relues au plus par nuit
     # Questions complexes → Claude (Anthropic), sur extraits filtrés ; clé dans ANTHROPIC_API_KEY
     claude_enabled: bool = False
     claude_model: str = "claude-opus-5-5"
