@@ -105,6 +105,16 @@ Chaque note est un fichier Markdown, `PBKB_MEMORY_DIR/<prenom.nom>.md`, dans l'e
 
 À savoir (RGPD) : le compte de service et les administrateurs Nextcloud peuvent lire ces notes. Il faut en informer les utilisateurs (finalité : adapter les réponses ; droit d'accès, de rectification, d'effacement et d'opposition par les commandes ci-dessus ou en modifiant la note).
 
+
+### Dans le chat : mémoire personnelle en privé, mémoire de salon ailleurs
+
+- **Message privé avec Atlas** : seule la mémoire **personnelle** sert (réservée à `PBKB_MEMORY_GROUPS`).
+- **Salons** : chaque salon a **sa propre note**, distincte, partagée par **tous ses membres** (l'appartenance au salon suffit). La mémoire personnelle n'y est jamais utilisée. « retiens que… » complète la note du salon, « mémoire du salon » la montre, « oublie … » / « oublie tout » l'efface, « n'apprends plus » coupe l'apprentissage du salon.
+- **Fils de discussion** : chaque fil a sa note et lit celle de son salon.
+- **Espaces** : un salon (ou un sous-espace) lit la mémoire des espaces au-dessus (événements `m.space.parent`, jusqu'à 4 niveaux). « retiens pour l'espace que… » écrit dans l'espace le plus proche, « retiens pour le salon que… » depuis un fil écrit dans le salon.
+- **Apprentissage** : à partir des seuls messages adressés à Atlas dans le salon, sur le **sujet** du salon (site, équipements, chantiers, conventions), jamais sur une personne ni à partir des documents.
+- **Fichiers** : `PBKB_MEMORY_DIR/Salons/<nom>-<empreinte>.md`, `Salons/Fils/…` et `Espaces/…`, dans l'espace du compte de service, non partagés (modifiables par un administrateur dans Nextcloud).
+
 ## Activer la lecture des scans (OCR) après coup
 
 Avec `PBKB_VLM_MODEL` renseigné et `PBKB_VLM_USES=ocr`, seule la lecture des pages scannées est activée. À l'indexation suivante, seuls les PDF qui ont des pages scannées sont retraités. Les autres sont simplement marqués comme vérifiés : un contrôle rapide du fichier, sans recalcul des passages. Comptez quelques secondes par page scannée.

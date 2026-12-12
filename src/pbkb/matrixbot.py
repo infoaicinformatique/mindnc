@@ -17,7 +17,7 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable
 
@@ -32,6 +32,10 @@ HELP = ("Bonjour, je suis Atlas, l'assistant technique du Palm Beach. Posez-moi 
         "en message privé, écrivez simplement votre question.\n\n"
         "« État de l'index » : nombre de documents que vous pouvez interroger, et indexation en cours ou terminée.\n"
         "« Résume la base » ou « que contient le dossier … ? » : aperçu des thèmes couverts, d'après les titres.")
+HELP_ROOM_MEMORY = ("\n\nMémoire du salon : chaque salon (et chaque fil) a sa propre mémoire, partagée par ses "
+                    "membres, et lit celle des espaces au-dessus. « retiens que… » la complète, « retiens pour "
+                    "l'espace que… » complète celle de l'espace, « mémoire du salon » la montre, « oublie… » l'efface. "
+                    "Votre mémoire personnelle ne sert qu'en message privé avec moi.")
 HELP_MEMORY = ("\n\nMémoire : je retiens ce que vous me dites de vous (rôle, sites, équipements suivis, "
                "préférences), jamais le contenu des documents. « retiens que… » pour me confier quelque chose, "
                "« ma mémoire » pour tout relire, « oublie… » ou « oublie tout » pour l'effacer, "
@@ -62,6 +66,8 @@ class Incoming:
     is_direct: bool  # salon à deux (message privé)
     mentions: list[str]  # m.mentions.user_ids
     thread_root: str | None = None
+    room_name: str = ""
+    spaces: list[tuple[str, str]] = field(default_factory=list)  # espaces parents (id, nom), du plus proche au plus haut
 
 
 class UserResolver:
@@ -160,6 +166,8 @@ class Brain:
         if uid is None:
             return REFUSED
         if not question or question.lower() in {"aide", "help", "?", "bonjour"}:
+            if self.memory is not None and not msg.is_direct:
+                return HELP + HELP_ROOM_MEMORY
             try:
                 with_memory = self.memory is not None and self.memory.enabled_for(self.groups_for_user(uid))
             except Exception:
@@ -170,18 +178,27 @@ class Brain:
             if self.index_status is not None and INDEX_STATUS_RE.match(question):
                 return self.index_status(groups)
             log.info("question de %s (%s, groupes %s)", msg.sender, uid, groups)
-            mem = self.memory if self.memory is not None and groups and self.memory.enabled_for(groups) else None
-            if mem is None:
+            if self.memory is None or not groups:
                 return self.ask(question, groups, uid, notify)
-            done = self._memory(lambda: mem.command(msg.sender, uid, question))
+            mem = self.memory
+            if msg.is_direct:  # message privé : mémoire personnelle (si son groupe y a droit)
+                chain = self._memory(lambda: [mem.person(msg.sender, uid)] if mem.enabled_for(groups) else None)
+                conv, conv_groups = msg.room_id, groups
+            else:  # salon : mémoire du fil / du salon, puis celles des espaces parents ; jamais la personnelle
+                chain = self._memory(lambda: self._room_chain(msg))
+                conv, conv_groups = (chain[0].key if chain else ""), []
+            if not chain:
+                return self.ask(question, groups, uid, notify)
+            done = self._memory(lambda: (mem.command_for(chain[0], question) if msg.is_direct
+                                         else mem.scoped_command(chain, question)))
             if done:
                 return done
-            standalone, context = self._memory(lambda: mem.prepare(msg.sender, uid, msg.room_id, groups, question),
+            standalone, context = self._memory(lambda: mem.prepare_for(chain, conv, conv_groups, question),
                                                (question, ""))
             text = self.ask(standalone, groups, uid, notify, user_context=context)
-            self._memory(lambda: mem.record(msg.sender, uid, msg.room_id, groups, standalone))
-            if hasattr(mem, "learn"):  # en arrière-plan, à partir du seul message de la personne
-                self._memory(lambda: mem.learn(msg.sender, uid, question))
+            self._memory(lambda: mem.record_for(chain[0], conv, conv_groups, standalone))
+            if hasattr(mem, "learn_for"):  # en arrière-plan, à partir du seul message adressé à Atlas
+                self._memory(lambda: mem.learn_for(chain[0], question))
             if standalone != question:
                 text = f"_Compris : « {standalone} »_\n\n{text}"
             return text
@@ -208,6 +225,15 @@ class Brain:
         if isinstance(e, ModelError) and e.kind == "too_long":
             return MODEL_TOO_LONG
         return ERROR_ALERTED if alerted else ERROR
+
+    def _room_chain(self, msg: Incoming) -> list:
+        name = msg.room_name or msg.room_id
+        chain = []
+        if msg.thread_root:
+            chain.append(self.memory.scope("fil", f"{msg.room_id}|{msg.thread_root}", f"{name} – fil"))
+        chain.append(self.memory.scope("salon", msg.room_id, name))
+        chain += [self.memory.scope("espace", sid, sname or sid) for sid, sname in msg.spaces]
+        return chain
 
     @staticmethod
     def _memory(fn, default=None):
@@ -237,6 +263,7 @@ class MatrixBot:
         self.alert_room = alert_room
         self.alert_every = alert_every
         self._last_alert: dict[str, float] = {}
+        self._state_cache: dict[str, tuple[float, list[dict]]] = {}
         self.summary_file = Path(summary_dir) / "a_publier.md"
         self.device_name = device_name
         self.display_name = display_name
@@ -318,7 +345,45 @@ class MatrixBot:
         mentions = ((event.source.get("content", {}) or {}).get("m.mentions") or {}).get("user_ids", [])
         return Incoming(room_id=room.room_id, event_id=event.event_id, sender=event.sender,
                         body=event.body or "", is_direct=room.member_count <= 2, mentions=list(mentions),
-                        thread_root=rel.get("event_id") if rel.get("rel_type") == "m.thread" else None)
+                        thread_root=rel.get("event_id") if rel.get("rel_type") == "m.thread" else None,
+                        room_name=getattr(room, "display_name", "") or "")
+
+    async def _state(self, room_id: str) -> list[dict]:
+        """État d'un salon (événements bruts), gardé 10 minutes."""
+        hit = self._state_cache.get(room_id)
+        if hit and time.monotonic() - hit[0] < 600:
+            return hit[1]
+        from nio import RoomGetStateResponse
+
+        r = await self.client.room_get_state(room_id)
+        events = r.events if isinstance(r, RoomGetStateResponse) else []
+        self._state_cache[room_id] = (time.monotonic(), events)
+        return events
+
+    async def spaces_of(self, room_id: str, depth: int = 4) -> list[tuple[str, str]]:
+        """Espaces parents (m.space.parent), du plus proche au plus haut : (id, nom)."""
+        out: list[tuple[str, str]] = []
+        seen, current = {room_id}, room_id
+        for _ in range(depth):
+            try:
+                parents = [e["state_key"] for e in await self._state(current)
+                           if e.get("type") == "m.space.parent" and (e.get("content") or {}).get("via")]
+            except Exception as e:
+                log.warning("espaces parents de %s illisibles : %s", current, e)
+                break
+            parent = next((p for p in parents if p not in seen), None)
+            if parent is None:
+                break
+            name = ""
+            try:
+                name = next(((e.get("content") or {}).get("name", "") for e in await self._state(parent)
+                             if e.get("type") == "m.room.name"), "")
+            except Exception:
+                pass
+            out.append((parent, name or parent))
+            seen.add(parent)
+            current = parent
+        return out
 
     async def _send(self, room_id: str, content: dict) -> None:
         await self.client.room_send(room_id, "m.room.message", content, ignore_unverified_devices=True)
@@ -327,6 +392,8 @@ class MatrixBot:
         msg = self._incoming(room, event)
         if msg.sender == self.client.user_id or addressed_text(msg, self.brain.bot_id, self.brain.bot_names) is None:
             return
+        if not msg.is_direct and self.brain.memory is not None:
+            msg.spaces = await self.spaces_of(room.room_id)
         await self.client.room_typing(room.room_id, True, timeout=120_000)
         loop = asyncio.get_running_loop()
 

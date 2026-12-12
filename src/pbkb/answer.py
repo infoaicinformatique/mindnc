@@ -166,8 +166,9 @@ def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompa
         status = status_block(hs, facts, groups=groups)
         ctx = ""
         if user_context and with_user_context:  # mémoire de l'utilisateur : jamais transmise à Claude
-            ctx = ("Ce que l'on sait de l'utilisateur (ce qu'il a demandé de retenir ou dit de lui : rôle, périmètre, "
-                   "préférences ; ce n'est PAS une source, ne le cite pas et n'en tire aucune valeur) :\n"
+            ctx = ("Mémoire de la conversation (ce que l'utilisateur ou les membres du salon ont demandé de retenir : "
+                   "rôle, périmètre, sujet, préférences ; ce n'est PAS une source, ne le cite pas et n'en tire "
+                   "aucune valeur) :\n"
                    f"{user_context}\n\n")
         return (f"Extraits :\n\n{format_context(hs)}\n\n" + (f"{status}\n\n" if status else "")
                 + ctx + f"Question : {question}")

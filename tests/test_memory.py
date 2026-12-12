@@ -132,3 +132,121 @@ def test_brain_memoire_en_panne_repond_quand_meme():
     brain = Brain(BOT, ["Atlas"], resolver, lambda uid: ["Technique"],
                   lambda q, g, uid, notify, user_context="": f"R:{q}", memory=Broken())
     assert brain.reply(Incoming("!r:pbcannes.org", "$e", JEAN, "Hauteur ?", True, [])) == "R:Hauteur ?"
+
+
+# ---------------------------------------------------------------- mémoire des salons, fils et espaces
+
+ROOM_SSI, ROOM_CVC, SPACE = "!ssi:pbcannes.org", "!cvc:pbcannes.org", "!technique:pbcannes.org"
+
+
+def room_brain(mem, asked):
+    def ask(q, groups, uid, notify, user_context=""):
+        asked.append((q, uid, user_context))
+        return "réponse [1]"
+
+    resolver = UserResolver(SERVER)
+    resolver.uid = lambda mxid: {JEAN: GUID_J, MARIE: GUID_M}.get(mxid)
+    groups = {GUID_J: ["Technique"], GUID_M: ["Salle"]}
+    return Brain(BOT, ["Atlas"], resolver, lambda uid: groups[uid], ask, memory=mem)
+
+
+def room_msg(body, sender=JEAN, room=ROOM_SSI, name="SSI", thread=None, spaces=None):
+    m = Incoming(room, "$e", sender, "Atlas " + body, False, [BOT], thread_root=thread, room_name=name,
+                 spaces=[(SPACE, "Technique")] if spaces is None else spaces)
+    return m
+
+
+def test_memoire_de_salon_distincte_et_partagee_par_ses_membres():
+    mem, b, _ = service(groups=["Technique"])
+    asked = []
+    brain = room_brain(mem, asked)
+    assert "C'est noté pour le salon « SSI »" in brain.reply(room_msg("retiens que le salon suit la centrale CMSI du RDP"))
+    ssi = [p for p in b.files if "/Salons/ssi-" in p]
+    assert len(ssi) == 1 and "centrale CMSI" in b.files[ssi[0]]
+    assert b.shares == []  # note de salon : jamais partagée avec une personne
+    assert not any(p.endswith("jean.dupont.md") for p in b.files)  # la mémoire personnelle n'est pas touchée
+    # Marie (hors groupe Technique) est membre du salon : elle profite de sa mémoire
+    brain.reply(room_msg("Où est la centrale ?", sender=MARIE))
+    assert "centrale CMSI du RDP" in asked[-1][2] and asked[-1][1] == GUID_M
+    # un autre salon a sa propre mémoire, distincte
+    brain.reply(room_msg("Où est la centrale ?", room=ROOM_CVC, name="CVC"))
+    assert "CMSI" not in asked[-1][2]
+
+
+def test_memoire_personnelle_uniquement_en_prive():
+    mem, b, _ = service(groups=["Technique"])
+    asked = []
+    brain = room_brain(mem, asked)
+    brain.reply(Incoming("!dm:pbcannes.org", "$e", JEAN, "retiens que je suis chef SSI", True, []))
+    brain.reply(room_msg("Qui gère la centrale ?"))
+    assert "chef SSI" not in asked[-1][2]  # pas de mémoire personnelle dans un salon
+    brain.reply(Incoming("!dm:pbcannes.org", "$e", JEAN, "Qui gère la centrale ?", True, []))
+    assert "chef SSI" in asked[-1][2]
+    assert "Je n'ai encore rien retenu pour ce salon" in brain.reply(room_msg("ma mémoire"))
+
+
+def test_fil_herite_du_salon_qui_herite_de_l_espace():
+    mem, b, _ = service()
+    asked = []
+    brain = room_brain(mem, asked)
+    assert "pour l'espace « Technique »" in brain.reply(room_msg("retiens pour l'espace que les réponses sont en mètres"))
+    brain.reply(room_msg("retiens que le salon suit la centrale CMSI"))
+    brain.reply(room_msg("retiens que ce fil traite du test du 15 décembre", thread="$fil"))
+    brain.reply(room_msg("Quand a lieu le test ?", thread="$fil"))
+    ctx = asked[-1][2]
+    assert "test du 15 décembre" in ctx and "centrale CMSI" in ctx and "en mètres" in ctx
+    # le salon ne voit pas la mémoire du fil, mais voit celle de l'espace
+    brain.reply(room_msg("Quand a lieu le test ?"))
+    assert "15 décembre" not in asked[-1][2] and "en mètres" in asked[-1][2]
+    # un sous-espace hérite aussi : salon CVC de l'espace Technique
+    brain.reply(room_msg("Unités ?", room=ROOM_CVC, name="CVC"))
+    assert "en mètres" in asked[-1][2] and "CMSI" not in asked[-1][2]
+    shown = brain.reply(room_msg("mémoire du fil", thread="$fil"))
+    assert "le fil" in shown and "(héritée)" in shown and "Technique" in shown
+    assert "Ce message n'est pas dans le fil" in brain.reply(room_msg("retiens pour le fil que x"))
+
+
+def test_apprentissage_de_salon_avec_consigne_dediee():
+    prompts = []
+
+    def chat(messages):
+        prompts.append(messages[0]["content"])
+        return '{"souvenirs": ["Le salon suit le remplacement des CTA du RDP."]}'
+
+    mem, b, _ = service(chat)
+    t = mem.scope("salon", ROOM_CVC, "CVC")
+    assert mem.learn_now_for(t, "on remplace les CTA du RDP la semaine prochaine") == [
+        "Le salon suit le remplacement des CTA du RDP."]
+    assert "SUJET du salon" in prompts[-1]
+    assert "CTA du RDP" in b.files[t.path]
+
+
+def test_espaces_parents_lus_dans_l_etat_matrix():
+    import asyncio
+
+    from nio import RoomGetStateResponse
+
+    from pbkb.matrixbot import MatrixBot
+
+    states = {
+        "!ssi": [{"type": "m.space.parent", "state_key": "!tech", "content": {"via": ["pbcannes.org"]}},
+                 {"type": "m.space.parent", "state_key": "!vieux", "content": {}}],  # lien retiré
+        "!tech": [{"type": "m.room.name", "content": {"name": "Technique"}},
+                  {"type": "m.space.parent", "state_key": "!pb", "content": {"via": ["pbcannes.org"]}}],
+        "!pb": [{"type": "m.room.name", "content": {"name": "Palm Beach"}},
+                {"type": "m.space.parent", "state_key": "!ssi", "content": {"via": ["x"]}}],  # boucle ignorée
+    }
+
+    class Client:
+        calls = 0
+
+        async def room_get_state(self, room_id):
+            Client.calls += 1
+            return RoomGetStateResponse(states.get(room_id, []), room_id)
+
+    bot = MatrixBot.__new__(MatrixBot)
+    bot.client, bot._state_cache = Client(), {}
+    assert asyncio.run(bot.spaces_of("!ssi")) == [("!tech", "Technique"), ("!pb", "Palm Beach")]
+    n = Client.calls
+    asyncio.run(bot.spaces_of("!ssi"))
+    assert Client.calls == n  # état gardé en cache
