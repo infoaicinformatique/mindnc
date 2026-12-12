@@ -235,6 +235,42 @@ def _clean(text: str) -> str:
     return text.strip(" «»\"'")[:MAX_ITEM_CHARS]
 
 
+# Formules naturelles d'enregistrement (après « @atlas » dans un salon, ou en privé). Elles sont
+# ramenées à « retiens que… » ; il faut un « que » ou des deux-points, pour qu'une vraie question
+# (« tu te rappelles l'IP du switch ? ») reste une recherche dans les documents.
+_POLITE = (r"(?:est[- ]ce\s+que\s+tu\s+(?:peux|pourrais|veux|voudrais)|(?:tu\s+)?(?:peux|pourrais|veux|voudrais)(?:-tu)?"
+           r"|merci\s+de|je\s+(?:veux|voudrais|souhaite)\s+que\s+tu|j['’]aimerais\s+que\s+tu)\s+")
+_INFINITIVE = (r"(?:retenir|m[ée]moriser|noter|prendre\s+note|te\s+(?:souvenir|rappeler)|garder\s+en\s+(?:m[ée]moire|t[êe]te)"
+               r"|enregistrer|ne\s+pas\s+oublier|mettre\s+en\s+m[ée]moire|retiennes|m[ée]morises|notes|te\s+souviennes"
+               r"|enregistres|gardes\s+en\s+(?:m[ée]moire|t[êe]te))")
+_IMPERATIVE = (r"(?:retiens|m[ée]morise|note(?:\s+bien)?|prends\s+(?:bien\s+)?note|souviens[- ]toi|rappelle[- ]toi"
+               r"|garde\s+(?:bien\s+)?en\s+(?:m[ée]moire|t[êe]te)|enregistre|n['’]oublie\s+pas|mets\s+en\s+m[ée]moire"
+               r"|ajoute\s+(?:à|a)\s+(?:ta|la)\s+m[ée]moire)")
+_NATURAL = re.compile(
+    r"^(?:" + _POLITE + _INFINITIVE + r"|" + _IMPERATIVE + r")"
+    r"(?:\s+bien)?(?:\s+pour\s+(?P<scope>le\s+salon|l['’]\s*espace|le\s+fil))?"
+    r"\s*(?:que\s+|qu['’]\s*|:\s*)(?P<item>.+)$", re.I | re.S)
+_COURTESY = re.compile(r"^(?:(?:s['’]il\s+(?:te|vous)\s+pla[iî]t|stp|svp)[\s,]+|merci\s*,\s*)|[\s,]+(?:s['’]il\s+(?:te|vous)\s+pla[iî]t"
+                       r"|stp|svp|merci)\s*[.!?]*$", re.I)
+
+
+def natural_memory_command(text: str) -> str | None:
+    """« note que… », « n'oublie pas que… », « peux-tu retenir que… », « est-ce que tu peux te rappeler
+    que… » → « retiens que… » (ou « retiens pour le salon que… »). None si ce n'est pas une demande
+    d'enregistrement."""
+    s = " ".join(text.split())
+    for _ in range(2):
+        s = _COURTESY.sub("", s).strip()
+    m = _NATURAL.match(s)
+    if not m:
+        return None
+    item = m.group("item").strip().rstrip(" ?!").strip()
+    if not item:
+        return None
+    scope = m.group("scope")
+    return f"retiens pour {scope} que {item}" if scope else f"retiens que {item}"
+
+
 _WORD = re.compile(r"[0-9a-zà-öø-ÿ]{3,}", re.I)
 _STOP = {"les", "des", "est", "une", "pour", "dans", "que", "qui", "sur", "par", "avec", "pas", "son", "ses",
          "aux", "du", "quel", "quelle", "quels", "quelles", "cette", "comment", "où", "est-ce"}
@@ -369,7 +405,7 @@ class MemoryService:
         « retiens pour le salon / l'espace que… » ; « mémoire du salon » montre aussi les niveaux du dessus."""
         if not chain:
             return None
-        t = text.strip()
+        t = natural_memory_command(text) or text.strip()
         m = re.match(r"^(?:retiens|m[ée]morise)\s+pour\s+(le\s+salon|l['’]\s*espace|le\s+fil)\s+(?:que\s+|:\s*)?(.+)$",
                      t, re.I | re.S)
         if m:
@@ -383,7 +419,7 @@ class MemoryService:
         if low in {"ma mémoire", "ma memoire", "mémoire", "memoire", "mémoire du salon", "memoire du salon",
                    "mémoire du fil", "mémoire de l'espace", "qu'as-tu retenu"}:
             return self.describe(chain)
-        return self.command_for(chain[0], text)
+        return self.command_for(chain[0], t)
 
     def describe(self, chain: list[Target]) -> str:
         parts = []
@@ -405,7 +441,7 @@ class MemoryService:
         nothing = "Je n'ai rien retenu sur vous." if me else f"Je n'ai rien retenu pour {SCOPE_NAMES[t.kind]} « {t.label} »."
         unreadable = ("Votre note de mémoire est illisible pour moi" if me
                       else f"La note de mémoire de {SCOPE_NAMES[t.kind]} est illisible pour moi")
-        s = text.strip()
+        s = natural_memory_command(text) or text.strip()
         low = s.lower().rstrip(" ?!.").replace("’", "'")
         m = re.match(r"^(?:retiens|souviens[- ]toi|m[ée]morise)(?:\s+que|\s*:)?\s+(.+)$", s, re.I | re.S)
         if m:
