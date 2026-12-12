@@ -30,7 +30,11 @@ class Page:
 
 
 def extract_pdf(data: bytes, ocr: Callable[[bytes], str] | None, min_native_chars: int = 40,
-                dpi: int = 300) -> list[Page]:
+                dpi: int = 300, workers: int = 1) -> list[Page]:
+    """Les pages scannées sont rendues une à une (pymupdf n'est pas multi-fils), puis lues par l'OCR
+    `workers` à la fois. Une page dont l'OCR échoue fait échouer le fichier (il sera repris)."""
+    from .parallel import Failed, pmap
+
     pages: list[Page] = []
     with pymupdf.open(stream=data, filetype="pdf") as doc:
         for i, page in enumerate(doc, start=1):
@@ -41,8 +45,12 @@ def extract_pdf(data: bytes, ocr: Callable[[bytes], str] | None, min_native_char
             if ocr is None:
                 pages.append(Page(i, text, "skipped" if not text else "native"))
                 continue
-            png = page.get_pixmap(dpi=dpi).tobytes("png")
-            pages.append(Page(i, ocr(png).strip(), "ocr", image=png))
+            pages.append(Page(i, "", "ocr", image=page.get_pixmap(dpi=dpi).tobytes("png")))
+    scanned = [p for p in pages if p.method == "ocr"]
+    for p, text in zip(scanned, pmap(ocr, [p.image for p in scanned], workers)):
+        if isinstance(text, Failed):
+            raise text.error
+        p.text = text.strip()
     return pages
 
 

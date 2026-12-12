@@ -144,7 +144,7 @@ def keyframes(path: Path, out_dir: Path, every: int, max_frames: int, min_change
 def extract_media(path: Path, transcribe: Callable[[bytes, str], dict] | None,
                   vision: Callable[[bytes, str], str] | None, segment_seconds: int = 600,
                   frame_every: int = 30, max_frames: int = 40,
-                  deadline_check: Callable[[], None] = lambda: None) -> list[Page]:
+                  deadline_check: Callable[[], None] = lambda: None, workers: int = 1) -> list[Page]:
     duration, has_video, has_audio = probe(path)
     pages: list[Page] = []
     n = 0
@@ -154,17 +154,19 @@ def extract_media(path: Path, transcribe: Callable[[bytes, str], dict] | None,
             pages.append(Page(n, f"Transcription {ts(start)}–{ts(end)} :\n{text}", "transcript",
                               f"{ts(start)}–{ts(end)}"))
     if has_video and vision is not None:
+        from .parallel import Failed, pmap
+
         with tempfile.TemporaryDirectory() as tmp:
-            for t, png in keyframes(path, Path(tmp), frame_every, max_frames):
-                deadline_check()
-                try:
-                    desc = vision(png, FRAME_PROMPT.format(ts=ts(t))).strip()
-                except Exception:
-                    log.exception("vision en échec sur %s à %s", path.name, ts(t))
-                    continue
-                if desc:
-                    n += 1
-                    pages.append(Page(n, f"Image à {ts(t)} :\n{desc}", "vision", f"image à {ts(t)}"))
+            frames = list(keyframes(path, Path(tmp), frame_every, max_frames))
+        deadline_check()
+        descs = pmap(lambda f: vision(f[1], FRAME_PROMPT.format(ts=ts(f[0]))).strip(), frames, workers)
+        for (t, _), desc in zip(frames, descs):
+            if isinstance(desc, Failed):
+                log.error("vision en échec sur %s à %s : %s", path.name, ts(t), desc.error)
+                continue
+            if desc:
+                n += 1
+                pages.append(Page(n, f"Image à {ts(t)} :\n{desc}", "vision", f"image à {ts(t)}"))
     if not pages:
         log.warning("%s : rien d'exploitable (durée %s, vidéo=%s, audio=%s, transcription=%s, vision=%s)",
                     path.name, ts(duration), has_video, has_audio, transcribe is not None, vision is not None)

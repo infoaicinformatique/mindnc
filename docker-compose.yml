@@ -35,7 +35,7 @@ services:
     depends_on: [qdrant]
     command: ["pbkb", "bot"]
 
-  worker:                   # indexation automatique 00h30–06h00
+  worker:                   # nuit d'indexation (PBKB_NIGHT_START → PBKB_NIGHT_END, avec ia-nuit)
     build: .
     restart: unless-stopped
     env_file: .env

@@ -219,3 +219,24 @@ def test_error_report_without_errors(tmp_path):
     from pbkb.cli import write_error_report
 
     assert "Aucun fichier en erreur." in write_error_report(tmp_path, "ok", []).read_text()
+
+
+def test_wait_ready_attend_le_modele_de_nuit():
+    from pbkb.cli import wait_ready
+
+    clock = {"t": 0.0}
+    calls = []
+
+    def probe():
+        calls.append(clock["t"])
+        if clock["t"] < 90:
+            raise ConnectionError("502 modèle en chargement")
+
+    def sleep(s):
+        clock["t"] += s
+
+    assert wait_ready(probe, until=600, every=30, now=lambda: clock["t"], sleep=sleep)
+    assert calls == [0, 30, 60, 90]
+    clock["t"] = 0.0
+    assert not wait_ready(lambda: (_ for _ in ()).throw(ConnectionError("x")), until=100, every=30,
+                          now=lambda: clock["t"], sleep=sleep)

@@ -35,7 +35,9 @@ log = logging.getLogger("pbkb.ingest")
 
 KINDS = {".pdf": "pdf", ".dwg": "cad", ".dxf": "cad", **{e: "office" for e in OFFICE_EXT},
          **{e: "media" for e in VIDEO_EXT + AUDIO_EXT}}
-KIND_ORDER = {"fiche": 0, "pdf": 1, "office": 2, "cad": 3, "media": 4}
+# Ordre de nuit : fiches, puis ce qui se lit sans carte graphique (Word, Excel, texte), puis PDF (scans
+# lus par l'OCR), plans, et vidéos en dernier : la base est utile dès la première nuit.
+KIND_ORDER = {"fiche": 0, "office": 1, "pdf": 2, "cad": 3, "media": 4}
 KIND_LABEL = {"fiche": "fiches", "pdf": "PDF", "office": "documents Word/Excel/texte", "cad": "plans AutoCAD",
               "media": "vidéos/audios"}
 
@@ -71,6 +73,7 @@ class Processors:
     frame_every: int = 30
     max_frames: int = 40
     max_file_mb: int = 8000
+    gpu_workers: int = 1  # requêtes envoyées en même temps aux modèles d'OCR et de vision (pages, vues, images)
     fiche_dirs: list[str] = field(default_factory=list)  # dossiers des fiches Markdown validées
     facts: FactEngine | None = None  # relevé des valeurs, vote majoritaire, contradictions
 
@@ -108,6 +111,7 @@ class Report:
     by_kind: Counter = field(default_factory=Counter)
     errors: list[str] = field(default_factory=list)
     stopped_by_deadline: bool = False
+    remaining: int = 0  # fichiers nouveaux ou modifiés pas encore traités (arrêt à l'heure de fin)
 
     def summary(self) -> str:
         kinds = ", ".join(f"{n} {KIND_LABEL[k]}" for k, n in sorted(self.by_kind.items()))
@@ -127,6 +131,11 @@ class Report:
                   f"{self.resolved_contradictions} résolue(s)")
         if self.stopped_by_deadline:
             s += " — arrêt à l'heure de fin du créneau, la suite reprendra la nuit prochaine"
+            if self.remaining:
+                s += f" ({self.remaining} fichier(s) restant(s)"
+                if self.indexed:
+                    s += f", environ {-(-self.remaining // self.indexed)} nuit(s) au rythme de cette nuit"
+                s += ")"
         return s
 
 
@@ -155,15 +164,15 @@ def extract_file(kind: str, local: Path, proc: Processors, deadline_check: Calla
     if kind == "office":
         return extract_office(local)
     if kind == "pdf":
-        return extract_pdf(local.read_bytes(), proc.ocr, proc.min_native_chars, proc.dpi)
+        return extract_pdf(local.read_bytes(), proc.ocr, proc.min_native_chars, proc.dpi, proc.gpu_workers)
     if kind == "cad":
         if local.suffix.lower() == ".dwg":
             out_dir = local.parent / "dxf"  # dossier distinct (ODA File Converter l'exige)
             out_dir.mkdir(exist_ok=True)
-            return extract_dwg(local, out_dir, proc.dwg_cmd, proc.vision, proc.cad_dpi)
-        return extract_dxf(local, proc.vision, proc.cad_dpi)
+            return extract_dwg(local, out_dir, proc.dwg_cmd, proc.vision, proc.cad_dpi, proc.gpu_workers)
+        return extract_dxf(local, proc.vision, proc.cad_dpi, proc.gpu_workers)
     return extract_media(local, proc.transcribe, proc._video_vision, proc.segment_seconds, proc.frame_every,
-                         proc.max_frames, deadline_check)
+                         proc.max_frames, deadline_check, proc.gpu_workers)
 
 
 def _only_ocr_added(kind: str, old_caps: str, new_caps: str) -> bool:
@@ -420,6 +429,8 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
             log.info("indexé %s (%d unités, %d morceaux)", f.path, len(pages), len(chunks))
         except DeadlineReached:
             rep.stopped_by_deadline = True
+            rep.remaining = sum(1 for fid2, f2 in order[done:]
+                                if state.files.get(fid2, {}).get("etag") != f2.etag)
             break
         except (httpx.ConnectError, httpx.ConnectTimeout) as e:
             log.error("service injoignable sur %s (%s) : indexation interrompue", f.path, e)

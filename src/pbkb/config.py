@@ -190,12 +190,21 @@ class Settings(BaseSettings):
     mcp_max_chars: int = 16000
     mcp_max_results: int = 12
 
-    # --- Créneau de nuit ------------------------------------------------
+    # --- Nuit d'indexation ----------------------------------------------
+    # Même créneau que « ia-nuit » sur IA-Station : les deux cartes y sont réservées à l'indexation,
+    # sans service de discussion. À raccourcir quand le chargement initial est terminé.
     night_start: str = "00:30"
-    night_end: str = "06:00"
+    night_end: str = "06:30"
+    # Au début du créneau, IA-Station charge son modèle de nuit : attente qu'il réponde (minutes).
+    night_ready_minutes: int = 45
     # Après un échec (IA-Station ou Nextcloud injoignable…), nouvel essai au bout de ce délai,
     # tant que le créneau est ouvert.
     night_retry_minutes: int = 10
+    # Requêtes envoyées en même temps au modèle de vision (pages scannées, vues de plans, images de
+    # vidéos) : les deux cartes ne sont pleines qu'avec beaucoup de requêtes simultanées.
+    gpu_workers: int = 16
+    # Pages traitées en même temps pour le relevé des valeurs et le vote (modèle de relevé + vision).
+    facts_workers: int = 4
     timezone: str = "Europe/Paris"
 
     @property

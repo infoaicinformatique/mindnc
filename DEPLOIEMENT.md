@@ -153,6 +153,17 @@ docker compose run --rm --no-deps -e PBKB_OCRTEST_KEY_GEMINI -e PBKB_OCRTEST_EXT
 
 La clé d'un modèle en ligne se lit dans `PBKB_OCRTEST_KEY_<LIBELLÉ>` (exportée dans le shell, jamais sur la ligne de commande) ; `PBKB_OCRTEST_EXTRA_<LIBELLÉ>` ajoute des paramètres JSON, par exemple `{"reasoning_effort": "low"}` pour limiter la réflexion facturée. Le rapport (`data/app/ocr-test/<date>/rapport.md`) donne par modèle : vitesse, jetons par page, coût estimé pour 3 900 pages, et l'accord entre modèles. Pour mesurer l'exactitude, corriger à la main le texte d'une dizaine de pages (fichiers `<id>.txt`, voir `pages.txt`), les placer dans un dossier et relancer avec `--reference-dir data/ocr-ref` : le rapport ajoute l'exactitude et les valeurs critiques retrouvées (adresses IP, références). Attention : un modèle en ligne reçoit les pages entières, choisir des dossiers non sensibles.
 
+## Nuit d'indexation avec IA-Station
+
+La nuit, les deux RTX 5090 d'IA-Station sont entièrement réservées à l'indexation d'Atlas, et il n'y a aucun service de discussion. Les deux machines suivent le même créneau.
+
+1. **Sur IA-Station** : `sudo ia-nuit activer`, qui fonctionne par défaut de 00:30 à 06:30 avec le modèle de jour, Qwen 4, réglé pour le débit. `sudo ia-nuit etat` montre la nuit en cours et la dernière nuit. Si `ia-indexation` est aussi activée, ne lui donnez pas le dossier du Palm Beach : sinon tout est indexé deux fois, dans deux bases.
+2. **Sur la VM d'Atlas**, dans `.env` : `PBKB_NIGHT_START=00:30` et `PBKB_NIGHT_END=06:30`. À l'ouverture, le worker attend que le modèle de nuit réponde (45 min au plus), puis indexe jusqu'à 10 minutes avant la fin.
+3. **Débit** : `PBKB_GPU_WORKERS` (16 par défaut) fixe le nombre de requêtes envoyées en même temps au modèle de vision. Côté IA-Station, `ia-nuit configurer --sequences` (64 par défaut) doit être au moins aussi grand. Si les cartes ne sont pas pleines la nuit (`nvidia-smi`, ou Grafana sur IA-Station), augmentez `PBKB_GPU_WORKERS`. Si des requêtes échouent par manque de mémoire, diminuez-le.
+4. **Après le chargement initial** (deux à trois semaines), seuls les documents nouveaux ou modifiés sont traités : raccourcissez le créneau des deux côtés, par exemple `ia-nuit configurer --fin 03:00` et `PBKB_NIGHT_END=03:00`.
+
+Le résumé du matin indique ce qui a été indexé et, si la nuit n'a pas suffi, les fichiers restants et une estimation du nombre de nuits.
+
 ## Banc d'essai de fiabilité sur de vrais plans
 
 Avant le chargement initial, mesurer la fiabilité sur une dizaine de vrais documents (plans DWG/DXF, scans, PDF), sans rien indexer et sans toucher à la base des valeurs. Chaque fichier passe par la chaîne de nuit complète : lecture, OCR, vision, relevé des valeurs, vote, puis relecture ciblée des désaccords.

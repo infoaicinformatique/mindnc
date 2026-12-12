@@ -6,7 +6,7 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
 **Contenu de la phase 1**
 - Indexation des **PDF** d'un ou plusieurs dossiers Nextcloud. Le texte natif est extrait sans modèle. Les pages scannées passent par l'OCR d'un modèle de vision (optionnel).
 - Indexation incrémentale : seuls les fichiers nouveaux ou modifiés sont retraités (par etag), et les fichiers supprimés sont retirés de l'index.
-- Créneau de nuit **00h30–06h00**. Le traitement s'arrête proprement à 6 h et reprend la nuit suivante.
+- **Nuit d'indexation 00h30–06h30**, avec `ia-nuit` sur IA-Station : pendant ce créneau, les deux RTX 5090 sont réservées à l'indexation, sans service de discussion. Atlas attend que le modèle de nuit réponde (`PBKB_NIGHT_READY_MINUTES`), puis lui envoie beaucoup de requêtes en même temps : pages scannées, vues de plans et images de vidéos (`PBKB_GPU_WORKERS`, 16), relevé et vote page par page (`PBKB_FACTS_WORKERS`, 4). Le traitement s'arrête proprement 10 minutes avant la fin et reprend la nuit suivante. Le résumé du matin donne les fichiers restants et le nombre de nuits estimé. Une fois le chargement initial terminé, on raccourcit le créneau des deux côtés.
 - **Bot « Atlas » dans le chat PBCAN** :
   - il répond en message privé, et dans un salon quand on le mentionne ;
   - il gère le **chiffrement de bout en bout** d'Element ;
@@ -30,7 +30,7 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
   - transcription horodatée par Whisper ou Voxtral (endpoint `/v1/audio/transcriptions` de vLLM), en tronçons de 10 min ;
   - une image toutes les 30 s analysée par le modèle de vision, les images quasi identiques étant écartées ;
   - citations par horodatage (« visite TGBT.mp4, 02:15–03:10 », « image à 04:30 »).
-- **Ordre de nuit** : PDF, puis plans, puis vidéos, comme le chargement initial prévu par le concept. Une vidéo interrompue à 6 h est reprise la nuit suivante. Les fichiers sont téléchargés en flux, sans tout charger en mémoire.
+- **Ordre de nuit** : fiches, documents Word/Excel/texte (sans carte graphique), PDF, plans, puis vidéos : la base est utile dès la première nuit. Une vidéo interrompue en fin de créneau est reprise la nuit suivante. Les fichiers sont téléchargés en flux, sans tout charger en mémoire.
 - **Retraitement automatique** : un fichier indexé sans OCR, sans vision ou sans transcription est retraité dès que ce traitement est configuré.
 - **Prudence des réponses** : les cotes DXF sont présentées comme exactes, et les lectures visuelles et transcriptions comme « à vérifier ».
 
@@ -67,7 +67,7 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
 
 - **Banc d'essai** : `pbkb banc-essai <dossiers>` passe une dizaine de vrais documents par toute la chaîne de nuit, sans rien indexer, et mesure, avec un fichier de vérité, la part des valeurs annoncées fiables qui sont justes (voir DEPLOIEMENT.md).
 
-**Limites connues** : une valeur toujours sans majorité après les relectures reste à trancher dans une fiche, ou en corrigeant le document (il est alors retraité). La relecture concerne les PDF et les vues de plans ; elle passe après l'indexation de la nuit, donc seulement s'il reste du temps avant 6 h. Le rapprochement des équipements se fait par leur nom normalisé, d'où l'intérêt des alias dans les fiches (`alias: [SW-B2]`).
+**Limites connues** : une valeur toujours sans majorité après les relectures reste à trancher dans une fiche, ou en corrigeant le document (il est alors retraité). La relecture concerne les PDF et les vues de plans ; elle passe après l'indexation de la nuit, donc seulement s'il reste du temps avant la fin du créneau. Le rapprochement des équipements se fait par leur nom normalisé, d'où l'intérêt des alias dans les fiches (`alias: [SW-B2]`).
 
 ## Architecture
 

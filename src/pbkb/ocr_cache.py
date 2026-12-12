@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import threading
 from pathlib import Path
 from typing import Callable
 
@@ -34,7 +35,7 @@ class OcrCache:
             return
         p = self._path(png)
         p.parent.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_suffix(".tmp")
+        tmp = p.with_suffix(f".{threading.get_ident()}.tmp")  # pages lues en parallèle
         tmp.write_text(text, encoding="utf-8")
         tmp.replace(p)
 

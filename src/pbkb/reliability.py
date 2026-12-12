@@ -5,6 +5,7 @@ en désaccord les nuits précédentes, et recalcul des contradictions."""
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 from typing import Callable
 
@@ -30,6 +31,7 @@ class FactEngine:
     max_image_pages: int = 30  # pages image soumises au vote par fichier
     reread_max_tries: int = 3  # nuits de relecture d'une valeur en désaccord (0 = jamais relue)
     reread_max_values: int = 40  # valeurs relues au plus par nuit
+    workers: int = 1  # pages traitées en même temps (relevé et vote) : occupe les cartes la nuit
 
     def _text(self, text: str, reader: str) -> list[Fact]:
         try:
@@ -50,8 +52,7 @@ class FactEngine:
             return page.facts
         if page.method == "dxf":
             return vote({"dxf": facts_from_dxf_text(page.text), "texte": self._text(page.text, "texte")})
-        if page.image is not None and self.vision is not None and image_budget[0] > 0:
-            image_budget[0] -= 1
+        if page.image is not None and self.vision is not None and self._take(image_budget):
             reads = {"lecture": self._text(page.text, "lecture"),  # texte OCR / description
                      "vision": self._image(page.image, self.vision, "vision")}
             if self.zoom:
@@ -68,11 +69,28 @@ class FactEngine:
                     v.status = "relevée"
         return voted
 
+    _budget_lock = threading.Lock()
+
+    def _take(self, budget: list[int]) -> bool:
+        with self._budget_lock:
+            if budget[0] <= 0:
+                return False
+            budget[0] -= 1
+            return True
+
     def process_file(self, file_id: str, path: str, name: str, groups: list[str], pages: list[Page],
                      official: bool = False) -> dict[str, int]:
+        from .parallel import Failed, pmap
+
         dxf_facts = [f for p in pages if p.method == "dxf" for f in facts_from_dxf_text(p.text)]
         budget = [self.max_image_pages]
-        voted = [(p.label, v) for p in pages if p.text.strip() for v in self.page_votes(p, dxf_facts, budget)]
+        todo = [p for p in pages if p.text.strip()]
+        results = pmap(lambda p: self.page_votes(p, dxf_facts, budget), todo, self.workers)
+        voted = []
+        for p, res in zip(todo, results):
+            if isinstance(res, Failed):
+                raise res.error
+            voted += [(p.label, v) for v in res]
         self.store.replace_file(file_id, path, name, groups, voted, official)
         counts: dict[str, int] = {}
         for _, v in voted:
