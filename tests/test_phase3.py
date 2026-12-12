@@ -326,3 +326,129 @@ def test_contradictions_limited_to_visible_sources(tmp_path):
 
     assert "secret.pdf" not in build_summary(facts, "x", 0, allowed_groups={"kb-tous"})
     assert "secret.pdf" in build_summary(facts, "x", 0)
+
+
+# ------------------------------------------------- relecture ciblée des désaccords
+
+def reread_vision(extract_value, targeted_value):
+    """Relevé complet → `extract_value` (None = rien) ; question ciblée → `targeted_value`."""
+    calls = []
+
+    def describe(png, prompt):
+        assert png[:4] == b"\x89PNG"
+        if "Lis sur l'image la valeur" in prompt:
+            calls.append(prompt)
+            assert "SW-C3" in prompt and "10.0.13.1" in prompt and "10.0.13.7" in prompt
+            if targeted_value is None:
+                return '{"valeur": "", "lisible": false}'
+            return json.dumps({"valeur": targeted_value, "lisible": True})
+        return json.dumps([{"entite": "SW-C3", "attribut": "IP", "valeur": extract_value}] if extract_value else [])
+    describe.calls = calls
+    return describe
+
+
+def _night(nc, store, acl, st, proc):
+    return run_ingest(nc, store, FakeEmbedder(), acl, st, ["/KB"], proc)
+
+
+def _scan_setup(tmp_path, acl, vision, vision2, tries=3, zoom=False, extra=None):
+    acl.rules = [("/KB", ["kb-tous"])]
+    files = {"/KB/Scans/baie.pdf": ("e", make_pdf([""]))}
+    files.update(extra or {})
+    nc = FakeNextcloud(files)
+    facts = FactStore(tmp_path / "facts.db")
+    engine = FactEngine(facts, FakeReasoner(), vision=vision, vision2=vision2, zoom=zoom, reread_max_tries=tries)
+    proc = Processors(ocr=lambda png: "Etiquette baie : SW-C3 IP 10.0.13.1", vision=vision, chunk_size=600,
+                      overlap=50, min_native_chars=10, dpi=50, fiche_dirs=["/KB/_Cerveau"], facts=engine)
+    return nc, facts, proc, State(tmp_path / "s.json")
+
+
+def _scan_row(facts):
+    return facts.db.execute("SELECT * FROM facts WHERE path = '/KB/Scans/baie.pdf'").fetchone()
+
+
+def test_reread_settles_disagreement_next_night(tmp_path, store, acl):
+    # Nuit 1 : OCR dit .1, vision dit .7 → égalité → désaccord ; pas de relecture la même nuit
+    v1, v2 = reread_vision("10.0.13.7", "10.0.13.1"), reread_vision(None, "10.0.13.1")
+    nc, facts, proc, st = _scan_setup(tmp_path, acl, v1, v2)
+    rep = _night(nc, store, acl, st, proc)
+    row = _scan_row(facts)
+    assert row["status"] == "désaccord" and row["retries"] == 0 and v1.calls == []
+    assert rep.reread_settled == rep.reread_pending == 0
+
+    # Nuit 2 : fichier inchangé, question ciblée → les deux modèles lisent .1 → tranchée
+    rep = _night(nc, store, acl, st, proc)
+    row = _scan_row(facts)
+    assert (rep.unchanged, rep.reread_settled, rep.reread_pending) == (1, 1, 0)
+    assert row["status"] == "confirmée" and row["value"] == "10.0.13.1" and row["retries"] == 1
+    assert set(row["readers"].split(",")) == {"relecture", "relecture2"}
+    assert json.loads(row["alternatives"]) == ["10.0.13.7"]
+    assert "tranchée" in rep.summary() and facts.disagreements() == []
+
+    # Nuit 3 : plus rien à relire
+    n = len(v1.calls)
+    rep = _night(nc, store, acl, st, proc)
+    assert rep.reread_settled == 0 and len(v1.calls) == n
+
+
+def test_reread_gives_up_after_max_tries(tmp_path, store, acl):
+    # Les relectures ne s'accordent pas (.1 contre .7) : relue 2 nuits, puis laissée à trancher
+    v1, v2 = reread_vision("10.0.13.7", "10.0.13.1"), reread_vision(None, "10.0.13.7")
+    nc, facts, proc, st = _scan_setup(tmp_path, acl, v1, v2, tries=2)
+    _night(nc, store, acl, st, proc)
+    for expected in (1, 2):
+        rep = _night(nc, store, acl, st, proc)
+        assert rep.reread_pending == 1 and _scan_row(facts)["retries"] == expected
+    rep = _night(nc, store, acl, st, proc)
+    assert rep.reread_pending == 0 and _scan_row(facts)["status"] == "désaccord"
+    s = build_summary(facts, rep.summary(), 0)
+    assert "relue 2 fois sans majorité" in s and "à trancher dans une fiche" in s
+
+
+def test_reread_illegible_counts_and_zoom_unanimity(tmp_path, store, acl):
+    # Image entière illisible, zooms unanimes sur .1, second modèle .1 → tranchée par zoom + vision2
+    v1 = reread_vision("10.0.13.7", None)
+    zoom_calls = []
+
+    def vision(png, prompt):
+        if "Lis sur l'image la valeur" in prompt:
+            zoom_calls.append(1)
+            # 1er appel = image entière (illisible), puis les 9 zones : seule la 5e est lisible
+            if len(zoom_calls) == 6:
+                return '{"valeur": "10.0.13.1", "lisible": true}'
+            return '{"valeur": "", "lisible": false}'
+        return v1(png, prompt)
+
+    nc, facts, proc, st = _scan_setup(tmp_path, acl, vision, reread_vision(None, "10.0.13.1"))
+    _night(nc, store, acl, st, proc)  # sans zooms : désaccord .1 / .7
+    assert _scan_row(facts)["status"] == "désaccord"
+    proc.facts.zoom = True
+    zoom_calls.clear()
+    rep = _night(nc, store, acl, st, proc)
+    row = _scan_row(facts)
+    assert len(zoom_calls) == 10 and rep.reread_settled == 1
+    assert row["status"] == "confirmée" and set(row["readers"].split(",")) == {"relecture-zoom", "relecture2"}
+
+
+def test_reread_skipped_when_fiche_settles_it(tmp_path, store, acl):
+    fiche = FICHE.replace("Switch baie B2", "Switch baie C3").replace("SW-B2", "SW-C3").replace("10.0.12.5", "10.0.13.1")
+    v1 = reread_vision("10.0.13.7", "10.0.13.1")
+    nc, facts, proc, st = _scan_setup(tmp_path, acl, v1, reread_vision(None, "10.0.13.1"),
+                                      extra={"/KB/_Cerveau/SW-C3.md": ("e", fiche.encode())})
+    _night(nc, store, acl, st, proc)
+    rep = _night(nc, store, acl, st, proc)
+    assert rep.reread_settled == rep.reread_pending == 0 and v1.calls == []
+
+
+def test_factstore_migrates_old_database(tmp_path):
+    import sqlite3
+
+    db = sqlite3.connect(tmp_path / "old.db")
+    db.executescript("CREATE TABLE facts (id INTEGER PRIMARY KEY, file_id TEXT, path TEXT, name TEXT, loc TEXT,"
+                     " entity TEXT, ekey TEXT, attribute TEXT, akey TEXT, value TEXT, vkey TEXT, status TEXT,"
+                     " readers TEXT, alternatives TEXT, official INTEGER DEFAULT 0, groups TEXT, created TEXT);"
+                     "INSERT INTO facts (file_id, status, official, ekey, akey) VALUES ('f', 'désaccord', 0, 'a', 'b');")
+    db.commit()
+    db.close()
+    facts = FactStore(tmp_path / "old.db")
+    assert len(facts.disagreements_to_reread(3)) == 1 and facts.disagreements_to_reread(0) == []

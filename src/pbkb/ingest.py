@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import tempfile
 import time
 from collections import Counter
@@ -101,6 +102,8 @@ class Report:
     rebuilt: str = ""  # raison d'une reconstruction complète de l'index (changement de modèle)
     new_contradictions: int = 0
     resolved_contradictions: int = 0
+    reread_settled: int = 0  # valeurs en désaccord tranchées par la relecture ciblée
+    reread_pending: int = 0  # relues sans majorité : relues à nouveau la nuit suivante
     fact_status: Counter = field(default_factory=Counter)
     by_kind: Counter = field(default_factory=Counter)
     errors: list[str] = field(default_factory=list)
@@ -116,6 +119,9 @@ class Report:
             s += f" (dont {self.unreadable} plan(s) illisible(s), retenté(s) seulement s'ils changent)"
         if self.fact_status:
             s += "; valeurs relevées : " + ", ".join(f"{n} {k}" for k, n in sorted(self.fact_status.items()))
+        if self.reread_settled or self.reread_pending:
+            s += (f"; relecture des désaccords : {self.reread_settled} tranchée(s), "
+                  f"{self.reread_pending} toujours en désaccord")
         if self.new_contradictions or self.resolved_contradictions:
             s += (f"; {self.new_contradictions} nouvelle(s) contradiction(s), "
                   f"{self.resolved_contradictions} résolue(s)")
@@ -171,6 +177,71 @@ def _has_scanned_pages(local: Path, min_native_chars: int) -> bool:
 
     with pymupdf.open(local) as doc:
         return any(len(page.get_text().strip()) < min_native_chars for page in doc)
+
+
+def _page_image(kind: str, local: Path, loc: str, proc: Processors) -> bytes | None:
+    """Image d'une page citée (« p. 3 », « présentation A1, vue ») pour la relecture ciblée."""
+    if kind == "pdf":
+        m = re.fullmatch(r"p\. (\d+)", loc)
+        if not m:
+            return None
+        import pymupdf
+
+        with pymupdf.open(local) as doc:
+            n = int(m.group(1))
+            return doc[n - 1].get_pixmap(dpi=proc.dpi).tobytes("png") if 0 < n <= len(doc) else None
+    if kind == "cad" and loc.endswith(", vue"):
+        from .cad import _load, render_png
+
+        name = loc[: -len(", vue")]
+        path = local
+        if local.suffix.lower() == ".dwg":
+            out_dir = local.parent / "dxf"
+            out_dir.mkdir(exist_ok=True)
+            path = dwg_to_dxf(local, out_dir, proc.dwg_cmd)
+        doc = _load(path)
+        for lay in [doc.modelspace()] + [doc.layouts.get(n) for n in doc.layouts.names_in_taborder() if n != "Model"]:
+            if ("espace objet" if lay.name == "Model" else f"présentation {lay.name}") == name:
+                return render_png(lay, proc.cad_dpi)
+    return None
+
+
+def reread_disagreements(nc: NextcloudClient, state: State, proc: Processors, fresh: set[str],
+                         deadline_check: Callable[[], None], rep: Report) -> None:
+    """Relecture ciblée, les nuits suivantes, des valeurs restées en désaccord : chaque fichier
+    concerné est retéléchargé, seule la page en cause est rendue, et la question précise est posée.
+    Les fichiers traités cette nuit sont laissés pour la nuit suivante (leur vote est tout frais)."""
+    engine = proc.facts
+    if engine is None or engine.vision is None:
+        return
+    rows = [r for r in engine.store.disagreements_to_reread(engine.reread_max_tries, fresh)
+            if state.files.get(r["file_id"], {}).get("kind") in ("pdf", "cad")]
+    rows = rows[: engine.reread_max_values]
+    by_file: dict[str, list] = {}
+    for r in rows:
+        by_file.setdefault(r["file_id"], []).append(r)
+    for fid, frows in by_file.items():
+        deadline_check()
+        known = state.files[fid]
+        try:
+            with tempfile.TemporaryDirectory(prefix="pbkb-") as tmp:
+                local = Path(tmp) / Path(known["path"]).name
+                nc.download_to(known["path"], local)
+                images: dict[str, bytes | None] = {}
+                for r in frows:
+                    deadline_check()
+                    if r["loc"] not in images:
+                        images[r["loc"]] = _page_image(known["kind"], local, r["loc"], proc)
+                    if images[r["loc"]] is None:
+                        continue
+                    if engine.reread(r, images[r["loc"]]) == "tranchée":
+                        rep.reread_settled += 1
+                    else:
+                        rep.reread_pending += 1
+        except DeadlineReached:
+            raise
+        except Exception:
+            log.exception("relecture des désaccords en échec : %s", known["path"])
 
 
 def mark_for_reocr(state: State, store: Store, prefix: str = "") -> int:
@@ -251,6 +322,7 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
     if status:
         status.start(len(order))
     unreachable: Exception | None = None
+    fresh: set[str] = set()  # fichiers (re)traités cette nuit
     for done, (fid, f) in enumerate(order):
         if status:
             status.step(rep.indexed, len(rep.errors), done)
@@ -337,6 +409,7 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
                 counts = proc.facts.process_file(fid, f.path, f.name, groups, pages,
                                                  official=kind == "fiche" and pages[0].method == "fiche")
                 rep.fact_status.update(counts)
+                fresh.add(fid)
             state.files[fid] = {"etag": f.etag, "path": f.path, "groups": groups, "kind": kind, "caps": caps,
                                 "chunks": len(chunks), "pages": len(pages),
                                 "skipped": sum(1 for p in pages if p.method == "skipped"),
@@ -362,6 +435,11 @@ def run_ingest(nc: NextcloudClient, store: Store, embedder: OpenAICompat, acl: A
             status.finish()
         raise ServiceUnreachable(f"service injoignable : {unreachable}") from unreachable
     if proc.facts:
+        if not rep.stopped_by_deadline:
+            try:
+                reread_disagreements(nc, state, proc, fresh, deadline_check, rep)
+            except DeadlineReached:
+                rep.stopped_by_deadline = True
         rep.new_contradictions, rep.resolved_contradictions = proc.facts.store.refresh_contradictions()
     if status:
         status.step(rep.indexed, len(rep.errors), len(order) if not rep.stopped_by_deadline else done, force=True)

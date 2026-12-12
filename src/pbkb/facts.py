@@ -185,6 +185,33 @@ def extract_from_image(png: bytes, describe: Callable[[bytes, str], str], reader
     return parse_json_facts(describe(png, "Image d'un document technique du Palm Beach. " + EXTRACT_RULES), reader)
 
 
+REREAD_PROMPT = (
+    "Image d'un document technique du Palm Beach. Lis sur l'image la valeur « {attribute} » de "
+    "« {entity} ». Des lectures précédentes ont donné des valeurs différentes ({candidates}) : l'une "
+    "d'elles peut être juste, ou aucune. Recopie exactement ce qui est écrit, sans rien deviner. "
+    'Réponds UNIQUEMENT en JSON : {{"valeur": "...", "lisible": true}} ; '
+    '{{"valeur": "", "lisible": false}} si la valeur n\'est pas visible ou pas lisible sur cette image.'
+)
+
+
+def targeted_read(png: bytes, describe: Callable[[bytes, str], str], entity: str, attribute: str,
+                  candidates: list[str]) -> str:
+    """Relecture ciblée d'une seule valeur sur une image. Renvoie "" si illisible ou absente."""
+    prompt = REREAD_PROMPT.format(entity=entity, attribute=attribute, candidates=" ; ".join(candidates))
+    text = re.sub(r"<think>.*?</think>", "", describe(png, prompt), flags=re.S)
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        return ""
+    try:
+        data = json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return ""
+    if not isinstance(data, dict) or data.get("lisible") is False:
+        return ""
+    v = str(data.get("valeur", "")).strip()
+    return v if 0 < len(v) < 200 else ""
+
+
 def tiles(png: bytes, nx: int = 2, ny: int = 2, overlap: float = 0.1, scale: float = 2.0) -> list[bytes]:
     """Zooms : découpe l'image en nx × ny zones qui se chevauchent, agrandies."""
     from PIL import Image
@@ -232,7 +259,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS facts (
   id INTEGER PRIMARY KEY, file_id TEXT, path TEXT, name TEXT, loc TEXT,
   entity TEXT, ekey TEXT, attribute TEXT, akey TEXT, value TEXT, vkey TEXT,
-  status TEXT, readers TEXT, alternatives TEXT, official INTEGER DEFAULT 0, groups TEXT, created TEXT);
+  status TEXT, readers TEXT, alternatives TEXT, official INTEGER DEFAULT 0, groups TEXT, created TEXT,
+  retries INTEGER DEFAULT 0);
 CREATE INDEX IF NOT EXISTS facts_key ON facts(ekey, akey);
 CREATE INDEX IF NOT EXISTS facts_file ON facts(file_id);
 CREATE TABLE IF NOT EXISTS contradictions (
@@ -248,6 +276,10 @@ class FactStore:
         self.db = sqlite3.connect(str(path), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        cols = {r["name"] for r in self.db.execute("PRAGMA table_info(facts)")}
+        if "retries" not in cols:  # base créée avant la relecture ciblée
+            with self.db:
+                self.db.execute("ALTER TABLE facts ADD COLUMN retries INTEGER DEFAULT 0")
 
     def replace_file(self, file_id: str, path: str, name: str, groups: list[str],
                      voted: list[tuple[str, Voted]], official: bool = False) -> None:
@@ -279,6 +311,33 @@ class FactStore:
 
     def disagreements(self) -> list[sqlite3.Row]:
         return list(self.db.execute("SELECT * FROM facts WHERE status = 'désaccord' ORDER BY path, loc"))
+
+    def disagreements_to_reread(self, max_tries: int, exclude_files: Iterable[str] = ()) -> list[sqlite3.Row]:
+        """Valeurs en désaccord à relire : moins de `max_tries` relectures, fichier non traité cette
+        nuit, et pas déjà tranchées par une fiche validée (même équipement, même attribut)."""
+        if max_tries <= 0:
+            return []
+        skip = set(exclude_files)
+        settled = {(r["ekey"], r["akey"]) for r in self.db.execute("SELECT ekey, akey FROM facts WHERE official = 1")}
+        rows = self.db.execute("SELECT * FROM facts WHERE status = 'désaccord' AND official = 0 "
+                               "AND COALESCE(retries, 0) < ? ORDER BY path, loc", (max_tries,))
+        return [r for r in rows if r["file_id"] not in skip and (r["ekey"], r["akey"]) not in settled]
+
+    def settle(self, fact_id: int, value: str, status: str, readers: list[str], alternatives: list[str]) -> None:
+        """Une relecture ciblée a tranché : la valeur retenue remplace celle du vote."""
+        with self.db:
+            self.db.execute("UPDATE facts SET value = ?, vkey = ?, status = ?, readers = ?, alternatives = ?, "
+                            "retries = COALESCE(retries, 0) + 1 WHERE id = ?",
+                            (value, value_key(value, self._attr(fact_id)), status, ",".join(readers),
+                             json.dumps(alternatives, ensure_ascii=False), fact_id))
+
+    def bump_retries(self, fact_id: int) -> None:
+        with self.db:
+            self.db.execute("UPDATE facts SET retries = COALESCE(retries, 0) + 1 WHERE id = ?", (fact_id,))
+
+    def _attr(self, fact_id: int) -> str:
+        r = self.db.execute("SELECT attribute FROM facts WHERE id = ?", (fact_id,)).fetchone()
+        return r["attribute"] if r else ""
 
     # ------------------------------------------------------------------ contradictions
     def refresh_contradictions(self) -> tuple[int, int]:
