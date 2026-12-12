@@ -452,3 +452,49 @@ def test_factstore_migrates_old_database(tmp_path):
     db.close()
     facts = FactStore(tmp_path / "old.db")
     assert len(facts.disagreements_to_reread(3)) == 1 and facts.disagreements_to_reread(0) == []
+
+
+# ------------------------------------------------------------------- banc d'essai
+
+def test_banc_essai_report_truth_and_template(tmp_path):
+    from pbkb.banc import load_truth, report, run_bench, score, write_truth_template
+    from test_phase2 import make_dxf
+
+    # Un PDF natif, un scan en désaccord tranché par la relecture, un plan DXF, un fichier abîmé
+    (tmp_path / "f").mkdir()
+    native = tmp_path / "f" / "reseau.pdf"
+    native.write_bytes(make_pdf(["Plan reseau : SW-B2 IP 10.0.12.5 ; SW-D4 IP 10.0.14.2"]))
+    scan = tmp_path / "f" / "baie.pdf"
+    scan.write_bytes(make_pdf([""]))
+    dxf = make_dxf(tmp_path / "f" / "plan.dxf")
+    broken = tmp_path / "f" / "casse.pdf"
+    broken.write_bytes(b"pas un pdf")
+
+    facts = FactStore(tmp_path / "banc.db")
+    v1, v2 = reread_vision("10.0.13.7", "10.0.13.1"), reread_vision(None, "10.0.13.1")
+    engine = FactEngine(facts, FakeReasoner(), vision=v1, vision2=v2, zoom=False)
+    proc = Processors(ocr=lambda png: "Etiquette baie : SW-C3 IP 10.0.13.1", vision=None, min_native_chars=10,
+                      dpi=50, cad_dpi=40, facts=engine)
+    files = [("/KB/reseau.pdf", native), ("/KB/Scans/baie.pdf", scan), ("/KB/plan.dxf", dxf),
+             ("/KB/casse.pdf", broken)]
+    results = run_bench(files, proc, facts, progress=lambda m: None)
+    assert [bool(r.error) for r in results] == [False, False, False, True]
+    assert results[1].reread == {"tranchée": 1} and results[1].methods == {"ocr": 1}
+    row = facts.db.execute("SELECT * FROM facts WHERE name = 'baie.pdf'").fetchone()
+    assert row["status"] == "confirmée" and row["value"] == "10.0.13.1"
+
+    # Modèle de vérité à compléter, puis vérité : SW-D4 est en réalité .14.3, SW-X9 manque
+    write_truth_template(facts, tmp_path / "verite.csv")
+    lines = (tmp_path / "verite.csv").read_text(encoding="utf-8-sig").splitlines()
+    assert lines[0] == "fichier;equipement;attribut;valeur;statut;page;valeur_juste"
+    fixed = [l + "10.0.14.3" if "SW-D4" in l else l for l in lines] + ["reseau.pdf;SW-X9;IP;10.0.19.9;;;"]
+    (tmp_path / "verite.csv").write_text("\n".join(fixed), encoding="utf-8")
+    sc = score(facts, load_truth(tmp_path / "verite.csv"))
+    assert sum(sc.checked.values()) == 5 and sum(sc.right.values()) == 4  # 2 valeurs exactes du DXF
+    assert [w[1] for w in sc.wrong] == ["SW-D4"] and [m[1] for m in sc.missed] == ["SW-X9"]
+
+    text = report(results, facts, {"relevé (nuit)": "fake", "OCR/vision": "fake"}, sc, True)
+    assert "1 tranchée(s), 0 toujours en désaccord" in text
+    assert "Valeurs annoncées fiables (exacte, confirmée) justes : 3/3" in text
+    assert "relevé « 10.0.14.2 » (relevée), attendu « 10.0.14.3 »" in text and "SW-X9" in text
+    assert "casse.pdf" in text

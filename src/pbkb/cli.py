@@ -88,6 +88,61 @@ def cmd_ocr_test(paths: list[str], pages: int, models: list[str], prices: list[s
     return 0
 
 
+def cmd_banc(paths: list[str], n: int, verite: str, relecture: bool) -> int:
+    """Banc d'essai de fiabilité sur de vrais documents de Nextcloud, sans rien indexer."""
+    import dataclasses
+    import tempfile
+    from pathlib import Path
+
+    from .banc import bench_kind, load_truth, report, run_bench, score, write_truth_template
+    from .facts import FactStore
+
+    svc = get_services()
+    s = svc.s
+    engine = svc.fact_engine()
+    if engine is None:
+        print("Relevé des valeurs désactivé (PBKB_FACTS_ENABLED=false) : rien à mesurer.")
+        return 1
+    files: list[str] = []
+    for p in paths:
+        if bench_kind(p):
+            files.append(p)
+        else:
+            files.extend(sorted(f.path for f in svc.nc.walk(p) if bench_kind(f.path)))
+    files = list(dict.fromkeys(files))[:n]
+    if not files:
+        print("Aucun PDF, plan (DWG/DXF) ni document Word/Excel trouvé.")
+        return 1
+    out = Path("data/banc") / dt.datetime.now().strftime("%Y%m%d-%H%M")
+    out.mkdir(parents=True, exist_ok=True)
+    facts = FactStore(out / "facts.db")
+    proc = build_processors(svc)
+    proc.facts = dataclasses.replace(engine, store=facts)
+    if proc.facts.vision is None and relecture:
+        print("Pas de modèle de vision configuré : relecture ciblée impossible, ignorée.")
+    models = {"relevé (nuit)": svc.reasoner.model, "OCR/vision": svc.vlm.model if svc.vlm else "",
+              "second modèle de vision": s.vlm2_model}
+    print(f"{len(files)} fichier(s) ; résultats dans {out}")
+    with tempfile.TemporaryDirectory(prefix="pbkb-banc-") as tmp:
+        local_files = []
+        for i, path in enumerate(files):
+            local = Path(tmp) / str(i) / Path(path).name
+            local.parent.mkdir()
+            svc.nc.download_to(path, local)
+            local_files.append((path, local))
+        results = run_bench(local_files, proc, facts, reread=relecture)
+    sc = score(facts, load_truth(verite)) if verite else None
+    text = report(results, facts, models, sc, relecture)
+    (out / "rapport.md").write_text(text, encoding="utf-8")
+    write_truth_template(facts, out / "verite-a-completer.csv")
+    print("\n" + text)
+    print(f"Rapport : {out}/rapport.md (dans le conteneur : /app/{out}/rapport.md)")
+    if sc is None:
+        print(f"Pour mesurer la justesse : compléter {out}/verite-a-completer.csv (colonne valeur_juste), "
+              f"puis relancer avec --verite {out}/verite-a-completer.csv")
+    return 0
+
+
 def cmd_media_test(path: str, max_frames: int) -> int:
     """Traite une vidéo ou un audio de Nextcloud sans rien indexer : transcription, images, durées."""
     import tempfile
@@ -384,6 +439,12 @@ def main(argv: list[str] | None = None) -> None:
     ro = sub.add_parser("relire-ocr", help="faire relire les pages scannées à la prochaine indexation "
                                            "(après un changement de modèle d'OCR)")
     ro.add_argument("--dossier", default="", help="limiter à ce dossier Nextcloud")
+    be = sub.add_parser("banc-essai", help="mesurer la fiabilité (OCR, vision, vote, relecture) sur de vrais "
+                                           "plans et PDF, sans rien indexer")
+    be.add_argument("paths", nargs="+", help="fichiers ou dossiers Nextcloud (PDF, DWG, DXF, Word, Excel)")
+    be.add_argument("--fichiers", type=int, default=10, help="nombre de fichiers au plus (défaut 10)")
+    be.add_argument("--verite", default="", help="CSV fichier;equipement;attribut;valeur des valeurs justes")
+    be.add_argument("--sans-relecture", action="store_true", help="ne pas relire les valeurs en désaccord")
     mt = sub.add_parser("media-test", help="tester la transcription et la vision sur une vidéo (sans indexer)")
     mt.add_argument("path", help="chemin Nextcloud de la vidéo ou de l'audio")
     mt.add_argument("--images", type=int, default=0, help="nombre maximal d'images décrites (défaut : réglage)")
@@ -432,6 +493,8 @@ def main(argv: list[str] | None = None) -> None:
         n = mark_for_reocr(State("data/state.json"), svc.store, args.dossier)
         print(f"{n} PDF avec des pages scannées seront relus à la prochaine indexation "
               f"(modèle d'OCR : {svc.s.vlm_model or 'non configuré'}).")
+    elif args.cmd == "banc-essai":
+        sys.exit(cmd_banc(args.paths, args.fichiers, args.verite, not args.sans_relecture))
     elif args.cmd == "media-test":
         sys.exit(cmd_media_test(args.path, args.images))
     elif args.cmd == "contradictions":

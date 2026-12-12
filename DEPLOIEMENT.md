@@ -144,6 +144,22 @@ docker compose run --rm --no-deps -e PBKB_OCRTEST_KEY_GEMINI -e PBKB_OCRTEST_EXT
 
 La clé d'un modèle en ligne se lit dans `PBKB_OCRTEST_KEY_<LIBELLÉ>` (exportée dans le shell, jamais sur la ligne de commande) ; `PBKB_OCRTEST_EXTRA_<LIBELLÉ>` ajoute des paramètres JSON, par exemple `{"reasoning_effort": "low"}` pour limiter la réflexion facturée. Le rapport (`data/app/ocr-test/<date>/rapport.md`) donne par modèle : vitesse, jetons par page, coût estimé pour 3 900 pages, et l'accord entre modèles. Pour mesurer l'exactitude, corriger à la main le texte d'une dizaine de pages (fichiers `<id>.txt`, voir `pages.txt`), les placer dans un dossier et relancer avec `--reference-dir data/ocr-ref` : le rapport ajoute l'exactitude et les valeurs critiques retrouvées (adresses IP, références). Attention : un modèle en ligne reçoit les pages entières, choisir des dossiers non sensibles.
 
+## Banc d'essai de fiabilité sur de vrais plans
+
+Avant le chargement initial, mesurer la fiabilité sur une dizaine de vrais documents (plans DWG/DXF, scans, PDF), sans rien indexer et sans toucher à la base des valeurs. Chaque fichier passe par la chaîne de nuit complète : lecture, OCR, vision, relevé des valeurs, vote, puis relecture ciblée des désaccords.
+
+```bash
+docker compose run --rm --no-deps worker pbkb banc-essai "/Base de connaissances/Plans" "/Infos technique/DOE/baie-B2.pdf" --fichiers 10
+```
+
+Le rapport, dans `data/app/banc/<date>/rapport.md`, donne par fichier la durée, les pages par méthode de lecture, les valeurs par statut et les valeurs en désaccord. Pour mesurer la justesse :
+
+1. ouvrir `data/app/banc/<date>/verite-a-completer.csv` (Excel ou LibreOffice, séparateur `;`) : c'est la liste de tout ce qui a été relevé ;
+2. vérifier chaque valeur sur le document, et inscrire la bonne valeur dans la colonne `valeur_juste` quand elle est fausse (une ligne peut aussi être ajoutée pour une valeur que le relevé a manquée) ;
+3. relancer avec `--verite data/banc/<date>/verite-a-completer.csv`.
+
+Le chiffre qui compte est la part des valeurs annoncées « exactes » ou « confirmées » qui sont justes : Atlas les présente sans réserve. Viser 100 % sur la dizaine de documents avant le chargement initial ; une valeur fausse annoncée fiable signale un modèle de vision à changer, ou un second modèle de vision (`PBKB_VLM2_MODEL`) à ajouter pour le vote.
+
 ## Vidéos et audios : son et image
 
 Chaque vidéo est traitée deux fois : le **son** est transcrit, et des **images** (une toutes les `PBKB_VIDEO_FRAME_EVERY` secondes, images identiques écartées, `PBKB_VIDEO_MAX_FRAMES` au plus) sont décrites par un modèle de vision. Les deux sont citées avec leur horodatage. Les fichiers audio n'ont que la transcription.
@@ -219,6 +235,8 @@ Matrix ne permet pas de renommer un compte : on en crée un nouveau.
 ```bash
 cd /opt/mindnc && sudo git pull && sudo bash deploy/installer.sh
 ```
+
+La base des valeurs (`data/app/facts.db`) se met à jour seule au premier démarrage ; les réglages ajoutés depuis la dernière installation sont facultatifs (valeurs par défaut dans `.env.example`). Après la mise à jour : `docker compose run --rm api pbkb check`, puis une question test à Atlas en message privé.
 
 ## En cas de problème
 
