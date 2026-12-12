@@ -74,6 +74,7 @@ class Incoming:
     # Membres du salon (présents et invités) : la réponse n'utilise que les documents lisibles par
     # chacun d'eux. None = inconnus (seuls les droits du demandeur s'appliquent).
     members: list[str] | None = None
+    member_names: dict[str, str] = field(default_factory=dict)  # nom affiché de chaque membre
 
 
 class UserResolver:
@@ -262,7 +263,8 @@ class Brain:
             return groups
         others = [m for m in dict.fromkeys(msg.members)
                   if m not in (msg.sender, self.bot_id) and m not in self.ignored_members]
-        return Audience(groups, [self._member_groups(m) for m in others])
+        names = [msg.member_names.get(m) or m.split(":")[0].lstrip("@") for m in others]
+        return Audience(groups, [self._member_groups(m) for m in others], names)
 
     def _room_chain(self, msg: Incoming) -> list:
         name = msg.room_name or msg.room_id
@@ -385,7 +387,10 @@ class MatrixBot:
                         body=event.body or "", is_direct=room.member_count <= 2, mentions=list(mentions),
                         thread_root=rel.get("event_id") if rel.get("rel_type") == "m.thread" else None,
                         room_name=getattr(room, "display_name", "") or "",
-                        members=list(getattr(room, "users", {}) or {}) + list(getattr(room, "invited_users", {}) or {}))
+                        members=list(getattr(room, "users", {}) or {}) + list(getattr(room, "invited_users", {}) or {}),
+                        member_names={m: getattr(u, "display_name", "") or "" for m, u in
+                                      {**(getattr(room, "invited_users", {}) or {}),
+                                       **(getattr(room, "users", {}) or {})}.items()})
 
     async def _state(self, room_id: str) -> list[dict]:
         """État d'un salon (événements bruts), gardé 10 minutes."""

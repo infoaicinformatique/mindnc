@@ -29,9 +29,17 @@ class Audience(list):
     groupes du demandeur ; `members` donne les groupes de chacun des autres membres. Un document
     n'est utilisable que s'il est lisible par le demandeur ET par chaque membre."""
 
-    def __init__(self, asker: list[str], members: list[list[str]] = ()):
+    def __init__(self, asker: list[str], members: list[list[str]] = (), labels: list[str] = ()):
         super().__init__(asker)
         self.members = [sorted(set(m)) for m in members]
+        labels = list(labels)
+        # nom affiché de chaque membre (même ordre que `members`), pour dire qui n'a pas accès
+        self.labels = labels if len(labels) == len(self.members) else [f"membre {i + 1}" for i in range(len(self.members))]
+
+    def blocking(self, doc_groups) -> list[str]:
+        """Membres qui ne peuvent pas lire ce document."""
+        d = set(doc_groups or [])
+        return [lab for lab, m in zip(self.labels, self.members) if not d & set(m)]
 
 
 def can_see(doc_groups, groups) -> bool:

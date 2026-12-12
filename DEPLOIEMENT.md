@@ -78,7 +78,7 @@ Le script :
 
 ## Droits dans les salons
 
-Une réponse dans un salon est lue par tous ses membres. Atlas n'y utilise donc que les documents lisibles par **chacun** des membres, présents comme invités, demandeur compris. Les contradictions et les statistiques suivent la même règle. Si rien n'est lisible par tous, Atlas le dit et propose de poser la question en message privé, où seuls les droits du demandeur comptent.
+Une réponse dans un salon est lue par tous ses membres. Atlas n'y utilise donc que les documents lisibles par **chacun** des membres, présents comme invités, demandeur compris. Les contradictions et les statistiques suivent la même règle. Quand des documents répondent à la question mais ne sont pas lisibles par tous, Atlas **nomme les membres qui n'y ont pas accès** (« Marie Martin n'y a pas accès »), sans rien révéler du contenu ni du titre de ces documents, et propose de poser la question en message privé, où seuls les droits du demandeur comptent. S'il peut quand même répondre avec les documents communs, il le fait et ajoute cette mention en fin de réponse.
 
 - Un membre qu'Atlas ne sait pas relier à un compte Nextcloud, ou dont les groupes ne peuvent pas être lus, n'a droit à rien : dans ce salon, Atlas ne trouvera alors aucun document.
 - Les autres bots et les comptes techniques présents dans les salons (par exemple Hermes) se déclarent dans `PBKB_MATRIX_ROOM_IGNORED_MEMBERS`, séparés par des virgules.
