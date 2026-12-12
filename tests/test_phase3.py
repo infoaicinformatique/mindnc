@@ -498,3 +498,78 @@ def test_banc_essai_report_truth_and_template(tmp_path):
     assert "Valeurs annoncées fiables (exacte, confirmée) justes : 3/3" in text
     assert "relevé « 10.0.14.2 » (relevée), attendu « 10.0.14.3 »" in text and "SW-X9" in text
     assert "casse.pdf" in text
+
+
+# --------------------------------------------------------------- parallélisme de nuit
+
+def test_pages_scannees_lues_en_parallele_dans_l_ordre():
+    import threading
+    import time as _time
+
+    from pbkb.extract import extract_pdf
+
+    active, peak, lock = [0], [0], threading.Lock()
+
+    def ocr(png):
+        with lock:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        _time.sleep(0.05)
+        with lock:
+            active[0] -= 1
+        return f"page de {len(png)} octets"
+
+    data = make_pdf(["", "Texte natif assez long pour la page deux", "", "", ""])
+    pages = extract_pdf(data, ocr, 10, 30, workers=4)
+    assert [p.method for p in pages] == ["ocr", "native", "ocr", "ocr", "ocr"]
+    assert all(p.text.startswith("page de") for p in pages if p.method == "ocr")
+    assert peak[0] >= 2  # plusieurs requêtes en même temps vers le modèle
+
+    def broken(png):
+        raise RuntimeError("modèle indisponible")
+    with pytest.raises(RuntimeError):
+        extract_pdf(data, broken, 10, 30, workers=4)
+
+
+def test_releve_en_parallele_meme_resultat(tmp_path):
+    pages = [Page(i, f"Plan {i} : SW-B{i} IP 10.0.12.{i} et SW-C{i} IP 10.0.13.{i}", "native") for i in range(1, 9)]
+    seq = FactEngine(FactStore(tmp_path / "a.db"), FakeReasoner())
+    par = FactEngine(FactStore(tmp_path / "b.db"), FakeReasoner(), workers=4)
+    assert seq.process_file("f", "/p.pdf", "p.pdf", ["g"], pages) == par.process_file("f", "/p.pdf", "p.pdf", ["g"], pages)
+    rows = lambda fs: [(r["loc"], r["entity"], r["value"]) for r in fs.db.execute("SELECT * FROM facts ORDER BY id")]  # noqa: E731
+    assert rows(seq.store) == rows(par.store) and len(rows(par.store)) == 16
+
+
+def test_arret_a_l_heure_de_fin_compte_les_fichiers_restants(tmp_path, store, acl):
+    acl.rules = [("/KB", ["kb-tous"])]
+    nc = FakeNextcloud({f"/KB/doc{i}.pdf": ("e", make_pdf([f"Document {i} avec assez de texte"])) for i in range(5)})
+    t = {"n": 0}
+    import pbkb.ingest as ing
+
+    proc = Processors(chunk_size=600, overlap=50, min_native_chars=10)
+    real = ing.extract_file
+
+    def counting(kind, local, p, check):
+        t["n"] += 1
+        return real(kind, local, p, check)
+    ing.extract_file = counting
+    try:
+        # échéance atteinte après deux fichiers
+        rep = run_ingest(nc, store, FakeEmbedder(), acl, State(tmp_path / "s.json"), ["/KB"], proc,
+                         deadline=None)
+        assert rep.indexed == 5 and rep.remaining == 0
+        nc.files = {k: ("e2", v[1]) for k, v in nc.files.items()}
+        import time as _time
+        calls = {"n": 0}
+        real_time = _time.time
+
+        def fake_time():
+            calls["n"] += 1
+            return 0 if t["n"] < 7 else 10**10
+        ing.time.time = fake_time
+        rep = run_ingest(nc, store, FakeEmbedder(), acl, State(tmp_path / "s.json"), ["/KB"], proc, deadline=1)
+    finally:
+        ing.extract_file = real
+        ing.time.time = real_time
+    assert rep.stopped_by_deadline and rep.indexed == 2 and rep.remaining == 3
+    assert "3 fichier(s) restant(s), environ 2 nuit(s)" in rep.summary()

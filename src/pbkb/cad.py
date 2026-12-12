@@ -154,7 +154,8 @@ def render_png(layout, dpi: int = 150) -> bytes:
         return out.read_bytes()
 
 
-def extract_dxf(path: Path, vision: Callable[[bytes, str], str] | None = None, dpi: int = 150) -> list[Page]:
+def extract_dxf(path: Path, vision: Callable[[bytes, str], str] | None = None, dpi: int = 150,
+                workers: int = 1) -> list[Page]:
     """Une « page » par présentation (Objet + présentations papier non vides), puis, si un modèle de
     vision est configuré, une page de description visuelle par présentation."""
     doc = _load(path)
@@ -178,12 +179,18 @@ def extract_dxf(path: Path, vision: Callable[[bytes, str], str] | None = None, d
         pages.append(Page(n, _safe(head + "\n\n" + body), "dxf", name))
         rendered.append((lay, name))
     if vision is not None:
-        for lay, name in rendered:
+        from .parallel import Failed, pmap
+
+        images = []
+        for lay, name in rendered:  # rendu un à un (matplotlib n'est pas multi-fils)
             try:
-                png = render_png(lay, dpi)
-                desc = vision(png, VISION_PROMPT).strip()
+                images.append((name, render_png(lay, dpi)))
             except Exception:
-                log.exception("rendu ou vision en échec (%s, %s)", path.name, name)
+                log.exception("rendu en échec (%s, %s)", path.name, name)
+        descs = pmap(lambda im: vision(im[1], VISION_PROMPT).strip(), images, workers)
+        for (name, png), desc in zip(images, descs):
+            if isinstance(desc, Failed):
+                log.error("vision en échec (%s, %s) : %s", path.name, name, desc.error)
                 continue
             if desc:
                 n += 1
@@ -267,7 +274,7 @@ def dwg_texts(dwg: Path, timeout: int = 600, max_chars: int = 400_000) -> list[s
 
 
 def extract_dwg(dwg: Path, out_dir: Path, command: str, vision: Callable[[bytes, str], str] | None = None,
-                dpi: int = 150) -> list[Page]:
+                dpi: int = 150, workers: int = 1) -> list[Page]:
     """DWG → pages. Trois essais : conversion DXF normale, conversion « minimale » de LibreDWG
     (-m, plus tolérante), puis lecture directe des textes du DWG."""
     errors = []
@@ -280,7 +287,7 @@ def extract_dwg(dwg: Path, out_dir: Path, command: str, vision: Callable[[bytes,
         try:
             for old in out_dir.glob("*.dxf"):
                 old.unlink()
-            return extract_dxf(dwg_to_dxf(dwg, out_dir, cmd), vision, dpi)
+            return extract_dxf(dwg_to_dxf(dwg, out_dir, cmd), vision, dpi, workers)
         except Exception as e:
             errors.append(f"{type(e).__name__}: {e}"[:200])
     try:

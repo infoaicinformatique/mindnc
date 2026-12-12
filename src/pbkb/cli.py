@@ -55,7 +55,7 @@ def build_processors(svc) -> Processors:
         dwg_cmd=s.dwg_converter_cmd, cad_tool=converter_version(s.dwg_converter_cmd), chunk_size=s.chunk_size, overlap=s.chunk_overlap,
         min_native_chars=s.min_native_chars, dpi=s.ocr_dpi, cad_dpi=s.cad_render_dpi,
         segment_seconds=s.audio_segment_seconds, frame_every=s.video_frame_every,
-        max_frames=s.video_max_frames, max_file_mb=s.max_file_mb,
+        max_frames=s.video_max_frames, max_file_mb=s.max_file_mb, gpu_workers=max(1, s.gpu_workers),
         fiche_dirs=s._list(s.fiche_dirs), facts=svc.fact_engine(),
     )
 
@@ -291,7 +291,29 @@ def run_night_slot(ingest, deadline: float, retry_s: float, now=time.time, sleep
             sleep(retry_s)
 
 
+def wait_ready(probe, until: float, every: float = 30, now=time.time, sleep=time.sleep) -> bool:
+    """Attend que le modèle de nuit d'IA-Station réponde (il se charge au début du créneau).
+    Renvoie False si `until` est atteint sans réponse."""
+    first = True
+    while True:
+        try:
+            probe()
+            if not first:
+                logging.info("Modèle de nuit prêt")
+            return True
+        except Exception as e:
+            if first:
+                logging.info("Modèle de nuit pas encore prêt (%s) : attente", str(e)[:120])
+                first = False
+        if now() + every > until:
+            return False
+        sleep(every)
+
+
 def cmd_night() -> None:
+    """Indexation de nuit : à l'ouverture du créneau, attend le modèle de nuit d'IA-Station (ia-nuit),
+    puis indexe jusqu'à 10 min avant la fin (les deux cartes lui sont réservées), en relançant après
+    une panne tant que le créneau est ouvert."""
     s = get_settings()
     tz = ZoneInfo(s.timezone)
     while True:
@@ -302,9 +324,16 @@ def cmd_night() -> None:
             time.sleep(min((a - now).total_seconds(), 3600))
             continue
         logging.info("Créneau de nuit ouvert jusqu'à %s", b.time())
-        # marge de 10 min pour relever les contradictions et écrire le résumé avant la fin du créneau
-        run_night_slot(lambda deadline: cmd_ingest(deadline=deadline, morning_summary=True),
-                       b.timestamp() - 600, max(60, s.night_retry_minutes * 60))
+        deadline = b.timestamp() - 600  # 10 min pour les contradictions et le résumé du matin
+        svc = get_services()
+        if svc.vlm is not None:
+            probe = lambda: svc.vlm.chat([{"role": "user", "content": "Réponds juste : OK"}], max_tokens=5)  # noqa: E731
+            ready_by = min(deadline, time.time() + max(1, s.night_ready_minutes) * 60)
+            if not wait_ready(probe, ready_by):
+                logging.error("Le modèle de nuit ne répond pas après %d min : indexation lancée quand même "
+                              "(documents sans OCR ; les scans seront repris)", s.night_ready_minutes)
+        run_night_slot(lambda d: cmd_ingest(deadline=d, morning_summary=True),
+                       deadline, max(60, s.night_retry_minutes * 60))
         time.sleep(max(60, (b - dt.datetime.now(tz)).total_seconds()))
 
 

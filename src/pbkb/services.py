@@ -105,7 +105,7 @@ class Services:
             self.facts, lambda msgs: self.reasoner.chat(msgs, temperature=0.0, max_tokens=3000),
             self.vlm.describe_image if self.vlm else None, self.vlm2.describe_image if self.vlm2 else None,
             self.s.vote_zoom, self.s.vote_max_image_pages, self.s.vote_reread_max_tries,
-            self.s.vote_reread_max_values)
+            self.s.vote_reread_max_values, max(1, self.s.facts_workers))
 
     @cached_property
     def claude(self) -> ClaudeOptions | None:
