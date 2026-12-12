@@ -250,3 +250,44 @@ def test_espaces_parents_lus_dans_l_etat_matrix():
     n = Client.calls
     asyncio.run(bot.spaces_of("!ssi"))
     assert Client.calls == n  # état gardé en cache
+
+
+def test_formules_naturelles_d_enregistrement():
+    from pbkb.memory import natural_memory_command as n
+
+    assert n("note que le code du local change lundi") == "retiens que le code du local change lundi"
+    assert n("Note bien que la baie B2 est au niveau -1") == "retiens que la baie B2 est au niveau -1"
+    assert n("N’oublie pas qu'il faut redémarrer le NVR") == "retiens que il faut redémarrer le NVR"
+    assert n("peux-tu retenir que je suis responsable réseau ?") == "retiens que je suis responsable réseau"
+    assert n("est-ce que tu peux te rappeler que SW-B2 a été remplacé ?") == "retiens que SW-B2 a été remplacé"
+    assert n("Est-ce que tu peux te souvenir que je préfère les réponses courtes, s'il te plaît") \
+        == "retiens que je préfère les réponses courtes"
+    assert n("rappelle-toi : le TGBT est au sous-sol") == "retiens que le TGBT est au sous-sol"
+    assert n("garde en mémoire que la fibre arrive en B2") == "retiens que la fibre arrive en B2"
+    assert n("merci de noter que le prestataire clim est Dalkia") == "retiens que le prestataire clim est Dalkia"
+    assert n("stp retiens que mon poste est le 214") == "retiens que mon poste est le 214"
+    assert n("note pour le salon que la réunion est le mardi") == "retiens pour le salon que la réunion est le mardi"
+    # Les vraies questions restent des recherches dans les documents
+    for q in ("tu te rappelles l'IP du switch ?", "tu te rappelles que le switch est en B2 ?",
+              "est-ce que tu peux te rappeler de l'IP du switch ?", "note l'adresse IP du switch SW-B2",
+              "Quelle est la note de calcul du TGBT ?", "rappelle-moi l'IP du NVR", "peux-tu me donner la HSP ?"):
+        assert n(q) is None, q
+
+
+def test_formules_naturelles_en_prive_et_dans_un_salon():
+    mem, b, _ = service(groups=["Technique"])
+    assert "C'est noté" in mem.command(JEAN, GUID_J, "n'oublie pas que je m'occupe du site Croisette")
+    assert "site Croisette" in mem.command(JEAN, GUID_J, "ma mémoire")
+    assert mem.command(JEAN, GUID_J, "tu te rappelles le site dont je m'occupe ?") is None
+    asked = []
+    brain = room_brain(mem, asked)
+    assert "C'est noté pour le salon « SSI »" in brain.reply(room_msg("note que la centrale CMSI est au RDP"))
+    assert "C'est noté pour le salon « SSI »" in brain.reply(
+        room_msg("est-ce que tu peux te rappeler pour le salon que l'essai a lieu le 15 ?"))
+    ssi = [p for p in b.files if "/Salons/ssi-" in p]
+    assert "centrale CMSI est au RDP" in b.files[ssi[0]] and "essai a lieu le 15" in b.files[ssi[0]]
+    # sans mention d'Atlas dans un salon : rien n'est enregistré, le bot ne répond pas
+    silent = Incoming(ROOM_SSI, "$e", JEAN, "note que le badge est perdu", False, [], room_name="SSI",
+                      spaces=[(SPACE, "Technique")])
+    assert brain.reply(silent) is None
+    assert "badge" not in b.files[ssi[0]]

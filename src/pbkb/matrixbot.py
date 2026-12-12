@@ -33,11 +33,13 @@ HELP = ("Bonjour, je suis Atlas, l'assistant technique du Palm Beach. Posez-moi 
         "« État de l'index » : nombre de documents que vous pouvez interroger, et indexation en cours ou terminée.\n"
         "« Résume la base » ou « que contient le dossier … ? » : aperçu des thèmes couverts, d'après les titres.")
 HELP_ROOM_MEMORY = ("\n\nMémoire du salon : chaque salon (et chaque fil) a sa propre mémoire, partagée par ses "
-                    "membres, et lit celle des espaces au-dessus. « retiens que… » la complète, « retiens pour "
+                    "membres, et lit celle des espaces au-dessus. « retiens que… » (ou « note que… », « n'oublie pas "
+                    "que… », « peux-tu te rappeler que… ») la complète, « retiens pour "
                     "l'espace que… » complète celle de l'espace, « mémoire du salon » la montre, « oublie… » l'efface. "
                     "Votre mémoire personnelle ne sert qu'en message privé avec moi.")
 HELP_MEMORY = ("\n\nMémoire : je retiens ce que vous me dites de vous (rôle, sites, équipements suivis, "
-               "préférences), jamais le contenu des documents. « retiens que… » pour me confier quelque chose, "
+               "préférences), jamais le contenu des documents. « retiens que… », « note que… » ou « n'oublie pas "
+               "que… » pour me confier quelque chose, "
                "« ma mémoire » pour tout relire, « oublie… » ou « oublie tout » pour l'effacer, "
                "« n'apprends plus » pour arrêter l'apprentissage, « nouveau sujet » pour changer de conversation. "
                "Votre note n'est partagée qu'avec vous dans Nextcloud, où vous pouvez la corriger.")
