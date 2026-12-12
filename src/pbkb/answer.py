@@ -157,6 +157,10 @@ def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompa
                       "Contactez AIC Informatique pour obtenir les droits.", [])
     hits = retrieve(question, groups, store, embedder, k)
     if not hits:
+        if getattr(groups, "members", None):  # salon : la réponse est lue par tous ses membres
+            return Answer("Je ne trouve pas cette information dans les documents que tous les membres de ce "
+                          "salon peuvent lire. Si vous avez des droits plus larges, posez-moi la question "
+                          "en message privé.", [])
         return Answer("Je ne trouve pas cette information dans les documents auxquels vous avez accès.", [])
     masked = 0
     if mask:

@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     matrix_access_token: str = ""
     matrix_store_path: str = "data/matrix"  # clés de chiffrement du bot : à sauvegarder
     matrix_bot_names: str = "Atlas"  # noms auxquels le bot réagit dans un salon
+    # Dans un salon, Atlas n'utilise que les documents lisibles par TOUS ses membres. Comptes à ne pas
+    # compter (autres bots, comptes techniques), séparés par des virgules ; un membre inconnu n'a droit à rien.
+    matrix_room_ignored_members: str = ""
     matrix_display_name: str = "Atlas"  # nom affiché dans Element, appliqué au démarrage (vide = inchangé)
     matrix_user_map_file: str = "config/matrix_users.yaml"  # exceptions @mxid → uid Nextcloud
 

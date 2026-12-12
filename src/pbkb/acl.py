@@ -24,6 +24,24 @@ import yaml
 ALL = "__admin__"  # groupe technique posé sur tous les documents pour les admins
 
 
+class Audience(list):
+    """Droits d'une réponse lue par plusieurs personnes (salon) : la liste elle-même est celle des
+    groupes du demandeur ; `members` donne les groupes de chacun des autres membres. Un document
+    n'est utilisable que s'il est lisible par le demandeur ET par chaque membre."""
+
+    def __init__(self, asker: list[str], members: list[list[str]] = ()):
+        super().__init__(asker)
+        self.members = [sorted(set(m)) for m in members]
+
+
+def can_see(doc_groups, groups) -> bool:
+    """Le document (ses groupes autorisés) est-il lisible avec ces droits (liste ou Audience) ?"""
+    d = set(doc_groups or [])
+    if not d & set(groups or []):
+        return False
+    return all(d & set(m) for m in getattr(groups, "members", ()))
+
+
 @dataclass
 class Acl:
     rules: list[tuple[str, list[str]]] = field(default_factory=list)

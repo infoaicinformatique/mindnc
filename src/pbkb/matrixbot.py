@@ -28,7 +28,8 @@ log = logging.getLogger("pbkb.matrix")
 
 HELP = ("Bonjour, je suis Atlas, l'assistant technique du Palm Beach. Posez-moi une question sur "
         "les plans, les équipements ou la documentation ; je réponds uniquement avec les documents "
-        "auxquels vous avez accès, en citant mes sources.\n\nDans un salon, mentionnez-moi ; "
+        "auxquels vous avez accès, en citant mes sources.\n\nDans un salon, mentionnez-moi : j'y réponds avec les "
+        "seuls documents que tous ses membres peuvent lire ; "
         "en message privé, écrivez simplement votre question.\n\n"
         "« État de l'index » : nombre de documents que vous pouvez interroger, et indexation en cours ou terminée.\n"
         "« Résume la base » ou « que contient le dossier … ? » : aperçu des thèmes couverts, d'après les titres.")
@@ -70,6 +71,9 @@ class Incoming:
     thread_root: str | None = None
     room_name: str = ""
     spaces: list[tuple[str, str]] = field(default_factory=list)  # espaces parents (id, nom), du plus proche au plus haut
+    # Membres du salon (présents et invités) : la réponse n'utilise que les documents lisibles par
+    # chacun d'eux. None = inconnus (seuls les droits du demandeur s'appliquent).
+    members: list[str] | None = None
 
 
 class UserResolver:
@@ -152,8 +156,12 @@ class Brain:
     def __init__(self, bot_id: str, bot_names: list[str], resolver: UserResolver,
                  groups_for_user: Callable[[str], list[str]],
                  ask: Callable[..., str], memory=None, index_status: Callable[[list[str]], str] | None = None,
-                 alert: Callable[[str, str], None] | None = None):
+                 alert: Callable[[str, str], None] | None = None, ignored_members: list[str] = (),
+                 groups_ttl: float = 300):
         self.bot_id, self.bot_names, self.resolver = bot_id, bot_names, resolver
+        self.ignored_members = set(ignored_members)  # autres bots, comptes techniques sans droits
+        self.groups_ttl = groups_ttl
+        self._groups_cache: dict[str, tuple[float, list[str]]] = {}
         self.groups_for_user, self.ask, self.memory = groups_for_user, ask, memory
         self.index_status = index_status
         self.alert = alert  # alert(clé, texte) : alerte d'exploitation (salon de supervision)
@@ -177,6 +185,8 @@ class Brain:
             return HELP + (HELP_MEMORY if with_memory else "")
         try:
             groups = self.groups_for_user(uid)
+            if not msg.is_direct:  # salon : réponse lue par tous ses membres → leurs droits communs
+                groups = self._audience(msg, groups)
             if self.index_status is not None and INDEX_STATUS_RE.match(question):
                 return self.index_status(groups)
             log.info("question de %s (%s, groupes %s)", msg.sender, uid, groups)
@@ -227,6 +237,32 @@ class Brain:
         if isinstance(e, ModelError) and e.kind == "too_long":
             return MODEL_TOO_LONG
         return ERROR_ALERTED if alerted else ERROR
+
+    def _member_groups(self, mxid: str) -> list[str]:
+        """Groupes d'un autre membre du salon (gardés quelques minutes) ; [] si inconnu ou en erreur :
+        un membre dont on ignore les droits n'a droit à rien."""
+        uid = self.resolver.uid(mxid)
+        if uid is None:
+            return []
+        hit = self._groups_cache.get(uid)
+        if hit and time.monotonic() - hit[0] < self.groups_ttl:
+            return hit[1]
+        try:
+            groups = list(self.groups_for_user(uid))
+        except Exception:
+            log.exception("groupes de %s illisibles : traité comme sans droits", mxid)
+            return []
+        self._groups_cache[uid] = (time.monotonic(), groups)
+        return groups
+
+    def _audience(self, msg: Incoming, groups: list[str]):
+        from .acl import Audience
+
+        if msg.members is None:
+            return groups
+        others = [m for m in dict.fromkeys(msg.members)
+                  if m not in (msg.sender, self.bot_id) and m not in self.ignored_members]
+        return Audience(groups, [self._member_groups(m) for m in others])
 
     def _room_chain(self, msg: Incoming) -> list:
         name = msg.room_name or msg.room_id
@@ -348,7 +384,8 @@ class MatrixBot:
         return Incoming(room_id=room.room_id, event_id=event.event_id, sender=event.sender,
                         body=event.body or "", is_direct=room.member_count <= 2, mentions=list(mentions),
                         thread_root=rel.get("event_id") if rel.get("rel_type") == "m.thread" else None,
-                        room_name=getattr(room, "display_name", "") or "")
+                        room_name=getattr(room, "display_name", "") or "",
+                        members=list(getattr(room, "users", {}) or {}) + list(getattr(room, "invited_users", {}) or {}))
 
     async def _state(self, room_id: str) -> list[dict]:
         """État d'un salon (événements bruts), gardé 10 minutes."""
@@ -521,7 +558,8 @@ def run_bot(services) -> None:
     brain = Brain(s.matrix_user_id, [n.strip() for n in s.matrix_bot_names.split(",") if n.strip()],
                   resolver, services.groups_for_user,
                   lambda q, g, uid, notify, user_context="": services.ask(q, g, uid, notify, user_context).text,
-                  memory=services.memory, index_status=services.index_status)
+                  memory=services.memory, index_status=services.index_status,
+                  ignored_members=[m.strip() for m in s.matrix_room_ignored_members.split(",") if m.strip()])
     bot = MatrixBot(s.matrix_homeserver, s.matrix_user_id, s.matrix_password, s.matrix_store_path,
                     brain, allowed_inviter_server=s.matrix_server_name, access_token=s.matrix_access_token,
                     summary_room=s.summary_room, summary_dir=s.summary_dir, alert_room=s.alert_room,

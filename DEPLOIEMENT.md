@@ -76,6 +76,15 @@ Le script :
    ```
 5. **Sauvegardes** : ajouter `/opt/mindnc/.env`, `config/` et **`data/app/`** à la sauvegarde. `data/app/` contient les clés de chiffrement du bot et le fichier `facts.db` ; l'index Qdrant peut toujours être reconstruit.
 
+## Droits dans les salons
+
+Une réponse dans un salon est lue par tous ses membres. Atlas n'y utilise donc que les documents lisibles par **chacun** des membres, présents comme invités, demandeur compris. Les contradictions et les statistiques suivent la même règle. Si rien n'est lisible par tous, Atlas le dit et propose de poser la question en message privé, où seuls les droits du demandeur comptent.
+
+- Un membre qu'Atlas ne sait pas relier à un compte Nextcloud, ou dont les groupes ne peuvent pas être lus, n'a droit à rien : dans ce salon, Atlas ne trouvera alors aucun document.
+- Les autres bots et les comptes techniques présents dans les salons (par exemple Hermes) se déclarent dans `PBKB_MATRIX_ROOM_IGNORED_MEMBERS`, séparés par des virgules.
+- Les groupes de chaque membre sont gardés 5 minutes : un changement de droits s'applique au plus 5 minutes plus tard.
+- Conseil : regrouper dans un même salon des personnes aux droits proches (un salon Sécurité pour le groupe Sécurité), sinon les réponses s'appauvrissent.
+
 ## Comptes AD : correspondance Matrix → Nextcloud
 
 Avec un annuaire AD, l'identifiant interne Nextcloud est l'objectGUID (`occ ldap:search`), alors que les comptes Matrix créés par la connexion Nextcloud s'appellent `@prenom.nom`. Deux réglages :

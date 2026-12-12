@@ -42,8 +42,9 @@ def _visible_files(groups: list[str], data_dir: Path) -> list[dict]:
         files = json.loads(state.read_text(encoding="utf-8")) if state.exists() else {}
     except (OSError, ValueError):
         files = {}
-    allowed = set(groups)
-    return [f for f in files.values() if set(f.get("groups") or []) & allowed and f.get("path")]
+    from .acl import can_see
+
+    return [f for f in files.values() if can_see(f.get("groups"), groups) and f.get("path")]
 
 
 def _norm(s: str) -> str:

@@ -12,6 +12,7 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
   - il gère le **chiffrement de bout en bout** d'Element ;
   - il identifie la personne par son compte Matrix, créé via la connexion Nextcloud, et lit ses groupes LDAP via l'API OCS de Nextcloud.
 - **Droits appliqués dans la base vectorielle** : chaque extrait porte les groupes autorisés et la recherche est filtrée par Qdrant. Un extrait interdit n'est jamais transmis au modèle. Les comptes d'autres serveurs Matrix (fédération) sont refusés.
+- **Salons : droits communs à tous les membres**. Une réponse dans un salon est lue par tous ses membres : Atlas n'y utilise que les documents lisibles par chacun d'eux, présents et invités. Un membre dont il ne connaît pas les droits n'a droit à rien. En message privé, seuls les droits du demandeur comptent. Les autres bots se déclarent dans `PBKB_MATRIX_ROOM_IGNORED_MEMBERS`.
 - Réponses **sourcées** : citations `[n]` avec document, page et lien Nextcloud. Le bot dit « je ne trouve pas » plutôt que d'inventer, et une **contradiction** entre documents est signalée par ⚠️.
 - **Serveur MCP** (`/mcp/`) pour **Hermes Agent** et les autres agents, avec un jeton par client et des droits par jeton.
 

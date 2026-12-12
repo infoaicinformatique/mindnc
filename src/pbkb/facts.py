@@ -417,10 +417,11 @@ class FactStore:
         out = dict(c)
         if groups is None:
             return out
-        allowed = set(groups)
+        from .acl import can_see
+
         rows = [r for r in self.db.execute(
             "SELECT * FROM facts WHERE ekey = ? AND akey = ? AND status != 'désaccord'", (c["ekey"], c["akey"]))
-            if set(json.loads(r["groups"] or "[]")) & allowed]
+            if can_see(json.loads(r["groups"] or "[]"), groups)]
         if len({r["vkey"] for r in rows}) < 2 or len({r["file_id"] for r in rows}) < 2:
             return None
         by_value = defaultdict(list)

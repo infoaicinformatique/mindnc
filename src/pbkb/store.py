@@ -105,7 +105,10 @@ class Store:
     def search(self, vector: list[float], groups: list[str], k: int = 8, kind: str | None = None) -> list[Hit]:
         if not groups or not self.exists():
             return []
-        must = [qm.FieldCondition(key="groups", match=qm.MatchAny(any=groups))]
+        members = getattr(groups, "members", ())
+        if any(not m for m in members):  # un membre sans aucun droit : rien n'est lisible par tous
+            return []
+        must = [qm.FieldCondition(key="groups", match=qm.MatchAny(any=list(g))) for g in [groups, *members]]
         if kind:
             must.append(qm.FieldCondition(key="kind", match=qm.MatchValue(value=kind)))
         res = self.c.query_points(

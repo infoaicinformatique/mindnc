@@ -72,8 +72,9 @@ def describe(groups: list[str], data_dir: str | Path = "data") -> str:
         files = json.loads(state_file.read_text(encoding="utf-8")) if state_file.exists() else {}
     except (OSError, ValueError):
         files = {}
-    allowed = set(groups)
-    visible = [f for f in files.values() if set(f.get("groups") or []) & allowed]
+    from .acl import can_see
+
+    visible = [f for f in files.values() if can_see(f.get("groups"), groups)]
     # interrogeables = au moins un passage indexé (les scans sans OCR et les vidéos sans transcription n'en ont pas)
     mine = [f for f in visible if int(f.get("chunks") or 0) > 0]
     empty = Counter(f.get("kind", "?") for f in visible if int(f.get("chunks") or 0) == 0)
