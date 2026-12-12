@@ -45,9 +45,19 @@ def test_recherche_limitee_aux_documents_communs(store, acl, tmp_path):
     assert salon == {"salon.pdf"}
     assert store.search(vec, Audience(["kb-tous", "kb-securite"], [["kb-tous"], []]), 8) == []
 
-    a = answer("code du local technique Croisette", Audience(["kb-securite"], [["kb-tous"]]), store,
+    a = answer("code du local technique Croisette", Audience(["kb-securite"], [["kb-tous"]], ["Marie Martin"]), store,
                FakeEmbedder(), FakeLLM())
-    assert a.sources == [] and "tous les membres de ce salon" in a.text and "message privé" in a.text
+    assert a.sources == [] and "pas accessibles à Marie Martin, membre de ce salon" in a.text
+    assert "message privé" in a.text and "4321" not in a.text and "codes.pdf" not in a.text
+    # réponse possible avec les documents communs, mais d'autres sont réservés : les membres sont nommés
+    room = Audience(["kb-tous", "kb-securite"], [["kb-tous"], ["kb-tous"], ["kb-tous", "kb-securite"]],
+                    ["Marie Martin", "Luc", "Paul"])
+    a = answer("Croisette hauteur code local technique", room, store, FakeEmbedder(), FakeLLM())
+    assert {h.name for h in a.sources} <= {"salon.pdf"} and a.sources
+    assert "Luc et Marie Martin n’y ont pas accès" in a.text and "Paul" not in a.text.split("_D'autres")[-1]
+    # tout le monde a les droits : aucune mention
+    a = answer("Croisette hauteur", Audience(["kb-tous"], [["kb-tous"]], ["Marie Martin"]), store, FakeEmbedder(), FakeLLM())
+    assert "accès" not in a.text
     a = answer("code du local technique Croisette", ["kb-securite"], store, FakeEmbedder(), FakeLLM())
     assert {h.name for h in a.sources} == {"codes.pdf"}
 
@@ -110,3 +120,12 @@ def test_brain_comptes_ignores():
     brain, _ = _brain(asked, ignored=[HERMES])
     brain.reply(Incoming("!r:pbcannes.org", "$e", JEAN, "Atlas code ?", False, [BOT], members=[JEAN, HERMES, BOT]))
     assert asked[-1].members == []
+
+
+def test_brain_noms_des_membres():
+    asked = []
+    brain, _ = _brain(asked)
+    brain.reply(Incoming("!r:pbcannes.org", "$e", JEAN, "Atlas code ?", False, [BOT], members=[JEAN, MARIE, PAUL, BOT],
+                         member_names={MARIE: "Marie Martin", PAUL: ""}))
+    assert asked[-1].labels == ["Marie Martin", "paul"]
+    assert asked[-1].blocking(["kb-securite"]) == ["Marie Martin"]

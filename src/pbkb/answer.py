@@ -148,7 +148,43 @@ def _finish(text: str, hits: list[Hit], engine: str, notes: list[str], masked: b
     return Answer("\n".join(lines), [hits[n - 1] for n in cited], engine, notes)
 
 
+def _names(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " et " + names[-1]
+
+
 def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompat, llm: OpenAICompat,
+           k: int = 8, **kw) -> Answer:
+    """Réponse à partir des documents autorisés. Dans un salon (groups = Audience), seuls les documents
+    lisibles par tous ses membres servent ; si d'autres documents répondent à la question, la réponse
+    dit quels membres n'y ont pas accès (sans rien en révéler d'autre)."""
+    members = getattr(groups, "members", None)
+    if not members:
+        return _answer(question, groups, store, embedder, llm, k, **kw)
+    a = _answer(question, groups, store, embedder, llm, k, **kw)
+    from .acl import can_see
+
+    try:
+        mine = retrieve(question, list(groups), store, embedder, k)  # ce que le demandeur seul pourrait lire
+    except Exception:
+        log.exception("contrôle des documents réservés impossible")
+        return a
+    blocked = [h for h in mine if not can_see(h.groups, groups)]
+    who = sorted({name for h in blocked for name in groups.blocking(h.groups)})
+    if not who:
+        return a
+    plural = len(who) > 1
+    if not a.sources:
+        text = (f"Je ne peux pas répondre dans ce salon : les documents qui en parlent ne sont pas accessibles à "
+                f"{_names(who)}, {'membres' if plural else 'membre'} de ce salon. "
+                "Posez-moi la question en message privé.")
+        return Answer(text, [], a.engine, a.notes + [text])
+    note = (f"D'autres documents sur ce sujet n'ont pas été utilisés : {_names(who)} "
+            f"{'n’y ont' if plural else 'n’y a'} pas accès. Pour une réponse complète, posez-moi la question "
+            "en message privé.")
+    return Answer(a.text + f"\n\n_{note}_", a.sources, a.engine, a.notes + [note])
+
+
+def _answer(question: str, groups: list[str], store: Store, embedder: OpenAICompat, llm: OpenAICompat,
            k: int = 8, facts: FactStore | None = None, claude: ClaudeOptions | None = None,
            uid: str | None = None, notify: Callable[[str], None] | None = None,
            user_context: str = "", mask: bool = True) -> Answer:
