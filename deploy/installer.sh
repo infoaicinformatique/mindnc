@@ -26,14 +26,41 @@ envval() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 
 # Teste un endpoint compatible OpenAI (/v1/models) ; vide = non configuré
 probe_models() {
-  local label=$1 url=$2 model=$3
+  # Interroge <url>/models comme le feront les conteneurs : avec la clé du service et, en HTTPS, le
+  # certificat d'IA-Station (PBKB_MODELS_CA_FILE, /app/config/… = ./config/… vu depuis la VM).
+  local label=$1 url=$2 model=$3 key=${4:-} host code rc out
   if [[ -z "$model" ]]; then warn "$label : non configuré (optionnel)"; return; fi
-  if curl -fsS --max-time 10 "${url%/}/models" -o /tmp/pbkb-models.json 2>/dev/null; then
+  host=$(sed -E 's#^[a-z]+://([^/:]+).*#\1#' <<<"$url")
+  # Service du docker-compose (ex. asr) : n'existe que dans le réseau des conteneurs
+  if [[ "$host" != *.* ]] && grep -qE "^  ${host}:" docker-compose.yml 2>/dev/null; then
+    ok "$label : service « $host » du docker-compose (vérifié au démarrage par pbkb check)"; return
+  fi
+  local args=(-sS --max-time 10 -o /tmp/pbkb-models.json -w '%{http_code}')
+  [[ -n "$key" ]] && args+=(-H "Authorization: Bearer $key")
+  local ca; ca=$(envval PBKB_MODELS_CA_FILE)
+  if [[ -n "$ca" && "$url" == https://* ]]; then
+    ca=${ca/#\/app\/config/$ROOT/config}
+    if [[ -f "$ca" ]]; then args+=(--cacert "$ca")
+    else fail "$label : certificat $ca introuvable (PBKB_MODELS_CA_FILE)"; return; fi
+  fi
+  code=$(curl "${args[@]}" "${url%/}/models" 2>/tmp/pbkb-curl.err); rc=$?
+  if (( rc == 0 )) && [[ "$code" == 200 ]]; then
     if grep -q "\"$model\"" /tmp/pbkb-models.json; then ok "$label : $model servi par $url"
     else fail "$label : $url répond, mais ne sert pas « $model » (voir $url/models)"; fi
-  else
-    fail "$label : $url injoignable depuis la VM"
+    return
   fi
+  case $rc in
+    6) out="nom « $host » inconnu de la VM (DNS, ou ligne dans /etc/hosts)" ;;
+    7) out="connexion refusée ou machine éteinte" ;;
+    28) out="pas de réponse en 10 s (pare-feu, routage ?)" ;;
+    35|51|58|60|77) out="certificat HTTPS refusé : renseigner PBKB_MODELS_CA_FILE (certificat d'IA-Station dans ./config)" ;;
+    0) case $code in
+         401|403) out="clé refusée (HTTP $code) : vérifier la clé API de ce service dans .env" ;;
+         *) out="HTTP $code" ;;
+       esac ;;
+    *) out="curl $rc : $(head -c 200 /tmp/pbkb-curl.err)" ;;
+  esac
+  fail "$label : $url injoignable depuis la VM — $out"
 }
 
 step "1. Prérequis"
@@ -86,13 +113,14 @@ NC=$(envval PBKB_NEXTCLOUD_URL)
 curl -fsS --max-time 10 "${NC%/}/status.php" >/dev/null && ok "Nextcloud : $NC" || fail "Nextcloud injoignable : $NC"
 HS=$(envval PBKB_MATRIX_HOMESERVER)
 curl -fsS --max-time 10 "${HS%/}/_matrix/client/versions" >/dev/null && ok "Matrix : $HS" || fail "Synapse injoignable : $HS"
-probe_models "Modèle de réponse" "$(envval PBKB_LLM_BASE_URL)" "$(envval PBKB_LLM_MODEL)"
-probe_models "Embeddings" "$(envval PBKB_EMBED_BASE_URL)" "$(envval PBKB_EMBED_MODEL)"
-probe_models "Vision / OCR" "$(envval PBKB_VLM_BASE_URL)" "$(envval PBKB_VLM_MODEL)"
-probe_models "Transcription" "$(envval PBKB_ASR_BASE_URL)" "$(envval PBKB_ASR_MODEL)"
+probe_models "Modèle de réponse" "$(envval PBKB_LLM_BASE_URL)" "$(envval PBKB_LLM_MODEL)" "$(envval PBKB_LLM_API_KEY)"
+probe_models "Embeddings" "$(envval PBKB_EMBED_BASE_URL)" "$(envval PBKB_EMBED_MODEL)" "$(envval PBKB_EMBED_API_KEY)"
+probe_models "Vision / OCR" "$(envval PBKB_VLM_BASE_URL)" "$(envval PBKB_VLM_MODEL)" "$(envval PBKB_VLM_API_KEY)"
+probe_models "Transcription" "$(envval PBKB_ASR_BASE_URL)" "$(envval PBKB_ASR_MODEL)" "$(envval PBKB_ASR_API_KEY)"
 REASON_URL=$(envval PBKB_REASON_BASE_URL); [[ -z "$REASON_URL" ]] && REASON_URL=$(envval PBKB_LLM_BASE_URL)
 if [[ -n "$(envval PBKB_REASON_MODEL)" ]]; then
-  probe_models "Modèle de nuit (relevé des valeurs)" "$REASON_URL" "$(envval PBKB_REASON_MODEL)"
+  REASON_KEY=$(envval PBKB_REASON_API_KEY); [[ -z "$REASON_KEY" ]] && REASON_KEY=$(envval PBKB_LLM_API_KEY)
+  probe_models "Modèle de nuit (relevé des valeurs)" "$REASON_URL" "$(envval PBKB_REASON_MODEL)" "$REASON_KEY"
 else
   warn "Modèle de nuit : non configuré, le modèle de réponse fera le relevé des valeurs"
 fi
