@@ -191,3 +191,31 @@ def test_ingest_keeps_going_on_a_single_bad_file(tmp_path, store, acl):
     nc.files["/KB/doc1.pdf"] = ("e", b"pas un pdf")
     rep = run_ingest(nc, store, FlakyEmbedder(ok=99), acl, State(tmp_path / "st.json"), ["/KB"], _proc())
     assert rep.indexed == 3 and len(rep.errors) == 1
+
+
+def test_error_report_groups_by_kind_and_keeps_history(tmp_path):
+    import datetime as dt
+
+    from pbkb.cli import write_error_report
+
+    errors = [
+        "/KB/a.pdf: Client error '404 Not Found' for url 'https://cloud/remote.php/dav/files/x/a.pdf'",
+        "/KB/b.pdf: Client error '404 Not Found' for url 'https://cloud/remote.php/dav/files/x/b.pdf'",
+        "/KB/vide.pdf: Cannot open empty stream",
+    ]
+    for i in range(3):
+        path = write_error_report(tmp_path, "3 fichiers vus", errors, keep=2,
+                                  now=dt.datetime(2026, 12, 12, 5, 50 + i))
+    text = path.read_text()
+    assert path.name == "ingest_errors.txt" and "05:52" in text
+    assert "    2  Client error '404 Not Found'" in text
+    assert "    1  Cannot open empty stream" in text
+    assert "  /KB/vide.pdf: Cannot open empty stream" in text
+    assert sorted(p.name for p in (tmp_path / "journal").iterdir()) == [
+        "erreurs-20261212-0551.txt", "erreurs-20261212-0552.txt"]
+
+
+def test_error_report_without_errors(tmp_path):
+    from pbkb.cli import write_error_report
+
+    assert "Aucun fichier en erreur." in write_error_report(tmp_path, "ok", []).read_text()
