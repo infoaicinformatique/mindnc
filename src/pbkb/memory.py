@@ -12,6 +12,12 @@ personne concernée. Elle contient trois parties :
 - « Conversation en cours » : ses dernières questions, reformulées, oubliées après
   PBKB_MEMORY_TTL_MINUTES d'inactivité, propres à un salon, effacées si ses groupes changent.
 
+Dans le chat, la mémoire personnelle ne sert qu'en message privé avec Atlas. Chaque salon (et chaque
+fil de discussion, et chaque espace) a sa propre note, distincte, utilisable par tous ses membres : un
+fil lit aussi la mémoire de son salon, un salon celle de ses espaces parents (« Technique » → « SSI »).
+Ces notes ne retiennent que le sujet du salon (site, équipements, projets, conventions), jamais de faits
+sur une personne.
+
 La note ne contient JAMAIS d'extrait de document ni de réponse : elle sert à comprendre la
 question (« et pour le Riviera ? ») et la personne, pas à répondre. La réponse reste construite
 uniquement à partir des documents autorisés, recherchés à nouveau à chaque question.
@@ -66,6 +72,44 @@ Règles : n'ajoute aucune information qui n'est ni dans l'historique ni dans la 
 la question ; si elle est déjà autonome, recopie-la telle quelle. Réponds uniquement par la question."""
 
 
+EXTRACT_SCOPE = """Tu tiens la mémoire à long terme d'un salon de discussion d'une équipe technique d'hôtel.
+On te donne le dernier message adressé à l'assistant dans ce salon et des souvenirs déjà connus sur le salon.
+Relève au plus 3 faits NOUVEAUX et DURABLES sur le SUJET du salon, utiles pour les prochaines questions : le
+site, les bâtiments, locaux ou équipements dont il traite, les projets ou chantiers en cours, les conventions
+de l'équipe (format de réponse, vocabulaire, unités).
+
+Interdits absolus : le contenu, les valeurs ou les chiffres tirés des documents ou des réponses ; les mots
+de passe, codes, clés ou identifiants ; tout fait sur une personne nommée (rôle, santé, opinions, vie privée) ;
+une simple question ponctuelle ; ce qui est déjà dans les souvenirs.
+
+Chaque fait est une phrase courte (« Le salon suit le remplacement des CTA du RDP. »).
+Réponds uniquement en JSON : {"souvenirs": ["..."]} ; {"souvenirs": []} s'il n'y a rien à retenir,
+ce qui est le cas le plus fréquent."""
+
+SCOPE_DIRS = {"espace": "Espaces", "salon": "Salons", "fil": "Salons/Fils"}
+SCOPE_NAMES = {"espace": "l'espace", "salon": "le salon", "fil": "le fil"}
+
+
+@dataclass(frozen=True)
+class Target:
+    """Propriétaire d'une note : une personne (message privé), ou un espace, un salon, un fil du chat."""
+    key: str  # identifiant Nextcloud de la personne, ou identifiant Matrix de l'espace / du salon / du fil
+    label: str  # nom affiché
+    path: str
+    kind: str = "personne"  # personne | espace | salon | fil
+
+    @property
+    def personal(self) -> bool:
+        return self.kind == "personne"
+
+
+def _slug(text: str) -> str:
+    import unicodedata
+
+    t = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:40] or "salon"
+
+
 class Backend(Protocol):
     def read_text(self, path: str) -> str | None: ...
     def upload(self, path: str, data: bytes) -> None: ...
@@ -94,6 +138,7 @@ class Note:
     conversation_at: dt.datetime | None = None
     groups_hash: str = ""
     exists: bool = False
+    kind: str = "personne"
 
 
 def groups_hash(groups: list[str]) -> str:
@@ -157,7 +202,8 @@ def parse(text: str, uid: str, user: str) -> Note | None:
                 learning=str(meta.get("apprentissage", "oui")).lower() not in {"non", "false", "no", "0"},
                 conversation=_bullets(sections.get(H_CONVERSATION, []))[-MAX_CONVERSATION:],
                 room=str(meta.get("salon") or ""), conversation_at=at if isinstance(at, dt.datetime) else None,
-                groups_hash=str(meta.get("groupes") or ""), exists=True)
+                groups_hash=str(meta.get("groupes") or ""), exists=True,
+                kind=str(meta.get("type") or "personne"))
 
 
 def render(note: Note, now: dt.datetime) -> str:
@@ -165,13 +211,17 @@ def render(note: Note, now: dt.datetime) -> str:
             "salon": note.room, "conversation_maj": note.conversation_at.isoformat(timespec="seconds")
             if note.conversation_at else "", "groupes": note.groups_hash,
             "apprentissage": "oui" if note.learning else "non"}
+    if note.kind != "personne":
+        meta["type"] = note.kind
+        intro = (f"_Mémoire partagée par les membres de ce {note.kind} du chat. Elle ne contient jamais d'extrait "
+                 "de document ni de fait sur une personne. Dites « Atlas, retiens que… » ou « Atlas, oublie… »._")
+    else:
+        intro = ("_Cette note n'est partagée qu'avec vous. Vous pouvez la modifier ou l'effacer. Elle ne contient "
+                 "jamais d'extrait de document. Dites « Atlas, retiens que… » ou « Atlas, oublie… »._")
     lines = ["---", yaml.safe_dump(meta, allow_unicode=True, sort_keys=False).strip(), "---", "",
-             f"# Mémoire d'Atlas : {note.user}", "",
-             "_Cette note n'est partagée qu'avec vous. Vous pouvez la modifier ou l'effacer. Elle ne contient "
-             "jamais d'extrait de document. Dites « Atlas, retiens que… » ou « Atlas, oublie… »._", "",
-             H_RETENIR, ""]
+             f"# Mémoire d'Atlas : {note.user}", "", intro, "", H_RETENIR, ""]
     lines += [f"- {x}" for x in note.retenir] or ["_(rien pour l'instant)_"]
-    lines += ["", H_SOUVENIRS, "", "_Appris de vos messages (jamais des documents). Supprimez une ligne pour "
+    lines += ["", H_SOUVENIRS, "", "_Appris des messages (jamais des documents). Supprimez une ligne pour "
               "l'oublier ; « n'apprends plus » arrête l'apprentissage._", ""]
     lines += [f"- {x.line()}" for x in note.souvenirs] or ["_(aucun)_"]
     lines += ["", H_CONVERSATION, "", f"_Oubliée après une période d'inactivité._", ""]
@@ -220,7 +270,7 @@ class MemoryService:
         self.chat, self.ttl = chat, dt.timedelta(minutes=ttl_minutes)
         self.groups, self.editable, self.now = set(groups or []), editable, now
         self.index, self.auto, self.recall_k = index, auto, recall_k
-        self._folder_ready = False
+        self._dirs: set[str] = set()
         self._lock = threading.RLock()  # une lecture-modification-écriture de note à la fois
         if background is None:
             pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="memoire")
@@ -234,36 +284,62 @@ class MemoryService:
         except Exception:
             log.exception("apprentissage de la mémoire impossible")
 
-    # ------------------------------------------------------------------ lecture / écriture
+    # ------------------------------------------------------------------ cibles
     def enabled_for(self, groups: list[str]) -> bool:
+        """Mémoire personnelle : réservée aux groupes configurés (vide = tout le monde)."""
         return not self.groups or bool(self.groups & set(groups))
 
     def path(self, mxid: str) -> str:
         return f"{self.folder}/{file_name(mxid)}"
 
+    def person(self, mxid: str, uid: str) -> Target:
+        return Target(uid, mxid.split(":", 1)[0].lstrip("@"), self.path(mxid))
+
+    def scope(self, kind: str, key: str, label: str) -> Target:
+        """Note d'un espace, d'un salon ou d'un fil : nom lisible + empreinte de l'identifiant (unique)."""
+        h = hashlib.sha256(key.encode()).hexdigest()[:8]
+        return Target(key, label or key, f"{self.folder}/{SCOPE_DIRS[kind]}/{_slug(label)}-{h}.md", kind)
+
+    # ------------------------------------------------------------------ lecture / écriture
     def load(self, mxid: str, uid: str) -> Note | None:
-        """None si la note existe mais n'appartient pas à cet identifiant."""
-        user = mxid.split(":", 1)[0].lstrip("@")
-        text = self.b.read_text(self.path(mxid))
-        if text is None:
-            return Note(uid=uid, user=user)
-        note = parse(text, uid, user)
-        if note is None:
-            log.warning("note %s : identifiant différent de %s, ignorée", self.path(mxid), uid)
-        return note
+        return self._load(self.person(mxid, uid))
 
     def save(self, mxid: str, note: Note) -> None:
-        if not self._folder_ready:
-            self.b.mkdir(self.folder)
-            self._folder_ready = True
+        self._save(self.person(mxid, note.uid), note)
+
+    def _load(self, t: Target) -> Note | None:
+        """None si la note existe mais n'appartient pas à cette cible."""
+        text = self.b.read_text(t.path)
+        if text is None:
+            return Note(uid=t.key, user=t.label, kind=t.kind)
+        note = parse(text, t.key, t.label)
+        if note is None:
+            log.warning("note %s : identifiant différent de %s, ignorée", t.path, t.key)
+        else:
+            note.kind = t.kind
+        return note
+
+    def _ensure_dir(self, path: str) -> None:
+        folder = path.rsplit("/", 1)[0]
+        if folder in self._dirs:
+            return
+        parts = folder.strip("/").split("/")
+        for i in range(1, len(parts) + 1):
+            d = "/" + "/".join(parts[:i])
+            if d not in self._dirs and (d + "/").startswith(self.folder + "/"):
+                self.b.mkdir(d)
+                self._dirs.add(d)
+
+    def _save(self, t: Target, note: Note) -> None:
+        self._ensure_dir(t.path)
         created = not note.exists
-        self.b.upload(self.path(mxid), render(note, self.now()).encode("utf-8"))
+        self.b.upload(t.path, render(note, self.now()).encode("utf-8"))
         note.exists = True
-        if created:
+        if created and t.personal:
             try:
-                self.b.share_with_user(self.path(mxid), note.uid, 3 if self.editable else 1)
+                self.b.share_with_user(t.path, note.uid, 3 if self.editable else 1)
             except Exception as e:  # la note reste utilisable par le bot
-                log.warning("partage de %s avec %s impossible : %s", self.path(mxid), note.uid, e)
+                log.warning("partage de %s avec %s impossible : %s", t.path, note.uid, e)
 
     def _fresh(self, note: Note, room: str, groups: list[str]) -> bool:
         return bool(note.conversation and note.conversation_at and note.room == room
@@ -282,77 +358,127 @@ class MemoryService:
     # ------------------------------------------------------------------ commandes
     def command(self, mxid: str, uid: str, text: str) -> str | None:
         """Traite « retiens que… », « oublie… », « ma mémoire »… None si ce n'en est pas une."""
-        with self._lock:
-            return self._command(mxid, uid, text)
+        return self.command_for(self.person(mxid, uid), text)
 
-    def _command(self, mxid: str, uid: str, text: str) -> str | None:
+    def command_for(self, t: Target, text: str) -> str | None:
+        with self._lock:
+            return self._command(t, text)
+
+    def scoped_command(self, chain: list[Target], text: str) -> str | None:
+        """Commandes dans un salon : la note visée est celle du niveau courant (fil ou salon), sauf
+        « retiens pour le salon / l'espace que… » ; « mémoire du salon » montre aussi les niveaux du dessus."""
+        if not chain:
+            return None
         t = text.strip()
+        m = re.match(r"^(?:retiens|m[ée]morise)\s+pour\s+(le\s+salon|l['’]\s*espace|le\s+fil)\s+(?:que\s+|:\s*)?(.+)$",
+                     t, re.I | re.S)
+        if m:
+            g = m.group(1).lower()
+            kind = "salon" if "salon" in g else "espace" if "espace" in g else "fil"
+            target = next((x for x in chain if x.kind == kind), None)
+            if target is None:
+                return f"Ce message n'est pas dans {SCOPE_NAMES[kind]} : précisez « retiens que… »."
+            return self.command_for(target, "retiens que " + m.group(2))
         low = t.lower().rstrip(" ?!.").replace("’", "'")
-        m = re.match(r"^(?:retiens|souviens[- ]toi|m[ée]morise)(?:\s+que|\s*:)?\s+(.+)$", t, re.I | re.S)
+        if low in {"ma mémoire", "ma memoire", "mémoire", "memoire", "mémoire du salon", "memoire du salon",
+                   "mémoire du fil", "mémoire de l'espace", "qu'as-tu retenu"}:
+            return self.describe(chain)
+        return self.command_for(chain[0], text)
+
+    def describe(self, chain: list[Target]) -> str:
+        parts = []
+        for i, tg in enumerate(chain):
+            note = self._load(tg)
+            if note is None or not note.exists or not (note.retenir or note.souvenirs):
+                continue
+            head = f"**Mémoire de {SCOPE_NAMES.get(tg.kind, 'ce salon')} « {tg.label} »**" + (" (héritée)" if i else "")
+            lines = [head] + [f"- {x}" for x in note.retenir]
+            lines += [f"- {s.line()}" for s in reversed(note.souvenirs[-15:])]
+            parts.append("\n".join(lines))
+        if not parts:
+            return ("Je n'ai encore rien retenu pour ce salon. Dites « Atlas, retiens que… » pour me confier "
+                    "quelque chose qui servira à tous ses membres.")
+        return "\n\n".join(parts)
+
+    def _command(self, t: Target, text: str) -> str | None:
+        me = t.personal
+        nothing = "Je n'ai rien retenu sur vous." if me else f"Je n'ai rien retenu pour {SCOPE_NAMES[t.kind]} « {t.label} »."
+        unreadable = ("Votre note de mémoire est illisible pour moi" if me
+                      else f"La note de mémoire de {SCOPE_NAMES[t.kind]} est illisible pour moi")
+        s = text.strip()
+        low = s.lower().rstrip(" ?!.").replace("’", "'")
+        m = re.match(r"^(?:retiens|souviens[- ]toi|m[ée]morise)(?:\s+que|\s*:)?\s+(.+)$", s, re.I | re.S)
         if m:
             item = " ".join(m.group(1).split())[:MAX_ITEM_CHARS].rstrip(".") + "."
-            note = self.load(mxid, uid)
+            note = self._load(t)
             if note is None:
-                return "Votre note de mémoire est illisible pour moi : je ne peux rien y ajouter."
+                return unreadable + " : je ne peux rien y ajouter."
             if item.lower() not in (x.lower() for x in note.retenir):
                 note.retenir = (note.retenir + [item])[-MAX_RETENIR:]
-                self.save(mxid, note)
-            return f"C'est noté : « {item} » Vous pouvez relire ou modifier votre note dans Nextcloud ({self.path(mxid)})."
-        if low in {"oublie tout", "oublie ma mémoire", "efface ma mémoire", "efface tout"}:
-            note = self.load(mxid, uid)
+                self._save(t, note)
+            if me:
+                return f"C'est noté : « {item} » Vous pouvez relire ou modifier votre note dans Nextcloud ({t.path})."
+            return f"C'est noté pour {SCOPE_NAMES[t.kind]} « {t.label} » : « {item} » Tous ses membres en profiteront."
+        if low in {"oublie tout", "oublie ma mémoire", "efface ma mémoire", "efface tout",
+                   "oublie la mémoire du salon", "efface la mémoire du salon"}:
+            note = self._load(t)
             if self.index is not None:
                 try:
-                    self.index.delete_user(uid)
+                    self.index.delete_user(t.key)
                 except Exception as e:
                     log.warning("effacement de l'index des souvenirs impossible : %s", e)
             if note is None or not note.exists:
-                return "Je n'ai rien retenu sur vous."
+                return nothing
             note.retenir, note.souvenirs, note.conversation, note.conversation_at = [], [], [], None
-            self.save(mxid, note)
-            return "J'ai tout oublié : votre note est vide."
+            self._save(t, note)
+            return "J'ai tout oublié : votre note est vide." if me else f"J'ai tout oublié pour {SCOPE_NAMES[t.kind]} « {t.label} »."
         if low in {"oublie la conversation", "oublie cette conversation", "nouvelle conversation", "nouveau sujet"}:
-            note = self.load(mxid, uid)
+            note = self._load(t)
             if note is not None and note.exists and note.conversation:
                 note.conversation, note.conversation_at = [], None
-                self.save(mxid, note)
+                self._save(t, note)
             return "D'accord, on repart de zéro pour la conversation."
         if low in {"n'apprends plus", "arrête d'apprendre", "arrete d'apprendre", "mémoire automatique off",
                    "ne retiens plus rien", "pause mémoire"}:
-            note = self.load(mxid, uid)
+            note = self._load(t)
             if note is None:
-                return "Votre note de mémoire est illisible pour moi."
+                return unreadable + "."
             note.learning = False
-            self.save(mxid, note)
-            return ("D'accord, je n'apprends plus rien de vos messages. Ce que vous me demandez explicitement de "
-                    "retenir reste noté ; « oublie tout » efface le reste, « apprends à nouveau » relance l'apprentissage.")
+            self._save(t, note)
+            if me:
+                return ("D'accord, je n'apprends plus rien de vos messages. Ce que vous me demandez explicitement de "
+                        "retenir reste noté ; « oublie tout » efface le reste, « apprends à nouveau » relance l'apprentissage.")
+            return (f"D'accord, je n'apprends plus rien des messages de {SCOPE_NAMES[t.kind]}. Ce qui m'a été "
+                    "demandé explicitement reste noté ; « apprends à nouveau » relance l'apprentissage.")
         if low in {"apprends à nouveau", "apprends a nouveau", "reprends l'apprentissage", "mémoire automatique on",
                    "reprends la mémoire"}:
-            note = self.load(mxid, uid)
+            note = self._load(t)
             if note is None:
-                return "Votre note de mémoire est illisible pour moi."
+                return unreadable + "."
             note.learning = True
-            self.save(mxid, note)
-            return "C'est reparti : je retiens de nouveau ce qui vous concerne (jamais le contenu des documents)."
-        m = re.match(r"^oublie\s+(?:que\s+)?(.+)$", t, re.I | re.S)
+            self._save(t, note)
+            return ("C'est reparti : je retiens de nouveau ce qui vous concerne (jamais le contenu des documents)."
+                    if me else "C'est reparti : je retiens de nouveau le sujet de ce salon (jamais le contenu des documents).")
+        m = re.match(r"^oublie\s+(?:que\s+)?(.+)$", s, re.I | re.S)
         if m:
             needle = m.group(1).strip(" .").lower()
-            note = self.load(mxid, uid)
+            note = self._load(t)
             if note is None or not note.exists:
-                return "Je n'ai rien retenu sur vous."
+                return nothing
             kept = [x for x in note.retenir if needle not in x.lower()]
             kept_s = [x for x in note.souvenirs if needle not in x.text.lower()]
             removed = len(note.retenir) - len(kept) + len(note.souvenirs) - len(kept_s)
             if not removed:
                 return f"Je n'ai rien retenu qui contienne « {m.group(1).strip()} »."
             note.retenir, note.souvenirs = kept, kept_s
-            self.save(mxid, note)
+            self._save(t, note)
             self._sync(note)
             return f"C'est oublié ({removed} élément(s) retiré(s))."
-        if low in {"ma mémoire", "ma memoire", "que sais-tu de moi", "qu'as-tu retenu", "mes souvenirs"}:
-            note = self.load(mxid, uid)
+        if me and low in {"ma mémoire", "ma memoire", "que sais-tu de moi", "qu'as-tu retenu", "mes souvenirs"}:
+            note = self._load(t)
             if note is None or not note.exists or not (note.retenir or note.souvenirs or note.conversation):
                 return "Je n'ai rien retenu sur vous. Dites « Atlas, retiens que… » pour me confier quelque chose."
-            lines = ["**Ce que vous m'avez demandé de retenir** (votre note : " + self.path(mxid) + ")"]
+            lines = ["**Ce que vous m'avez demandé de retenir** (votre note : " + t.path + ")"]
             lines += [f"- {x}" for x in note.retenir] or ["- (rien)"]
             if note.souvenirs:
                 shown = note.souvenirs[-30:]
@@ -407,15 +533,25 @@ class MemoryService:
     # ------------------------------------------------------------------ questions
     def prepare(self, mxid: str, uid: str, room: str, groups: list[str], question: str) -> tuple[str, str]:
         """(question autonome, contexte donné par l'utilisateur ou appris de lui)."""
-        note = self.load(mxid, uid)
-        if note is None or not note.exists:
-            return question, ""
-        context = self.context_of(note, self.recall(note, question))
-        if not self._fresh(note, room, groups) or self.chat is None:
+        return self.prepare_for([self.person(mxid, uid)], room, groups, question)
+
+    def prepare_for(self, chain: list[Target], room: str, groups: list[str], question: str) -> tuple[str, str]:
+        """chain[0] : note du niveau courant (personne, fil ou salon) ; les suivantes sont héritées (lecture seule)."""
+        note = self._load(chain[0])
+        context = self.context_of(note, self.recall(note, question)) if note is not None and note.exists else ""
+        for tg in chain[1:]:
+            parent = self._load(tg)
+            if parent is None or not parent.exists:
+                continue
+            inherited = self.context_of(parent, self.recall(parent, question))
+            if inherited:
+                context += ("\n" if context else "") + f"(mémoire de {SCOPE_NAMES.get(tg.kind, '')} « {tg.label} »)\n" + inherited
+        if note is None or not note.exists or not self._fresh(note, room, groups) or self.chat is None:
             return question, context
         history = "\n".join(f"- {x}" for x in note.conversation)
-        prompt = (f"Ce que l'on sait de l'utilisateur :\n{context or '- (rien)'}\n\n"
-                  f"Ses questions précédentes :\n{history}\n\nDernière question : {question}")
+        who = "l'utilisateur" if chain[0].personal else "ce salon"
+        prompt = (f"Ce que l'on sait de {who} :\n{context or '- (rien)'}\n\n"
+                  f"Questions précédentes :\n{history}\n\nDernière question : {question}")
         try:
             standalone = _clean(self.chat([{"role": "system", "content": REFORMULATE},
                                            {"role": "user", "content": prompt}]))
@@ -426,33 +562,44 @@ class MemoryService:
 
     def record(self, mxid: str, uid: str, room: str, groups: list[str], question: str) -> None:
         """Ajoute la question (autonome) à la conversation en cours."""
+        self.record_for(self.person(mxid, uid), room, groups, question)
+
+    def record_for(self, t: Target, room: str, groups: list[str], question: str) -> None:
         with self._lock:
-            note = self.load(mxid, uid)
+            note = self._load(t)
             if note is None:
                 return
             if not self._fresh(note, room, groups):
                 note.conversation = []
             note.conversation = (note.conversation + [" ".join(question.split())[:MAX_ITEM_CHARS]])[-MAX_CONVERSATION:]
             note.room, note.conversation_at, note.groups_hash = room, self.now(), groups_hash(groups)
-            self.save(mxid, note)
+            self._save(t, note)
 
     # ------------------------------------------------------------------ apprentissage
     def learn(self, mxid: str, uid: str, message: str) -> None:
         """Apprend en arrière-plan ce que ce message dit de la personne (n'attend pas : la réponse part avant)."""
+        self.learn_for(self.person(mxid, uid), message)
+
+    def learn_for(self, t: Target, message: str) -> None:
         if self.auto and self.chat is not None and len(message.split()) >= 3:
-            self.background(lambda: self.learn_now(mxid, uid, message))
+            self.background(lambda: self.learn_now_for(t, message))
 
     def learn_now(self, mxid: str, uid: str, message: str) -> list[str]:
+        return self.learn_now_for(self.person(mxid, uid), message)
+
+    def learn_now_for(self, t: Target, message: str) -> list[str]:
         """Extraction (une passe, ajouts seulement) puis fusion dans la note. Renvoie les souvenirs ajoutés."""
         from .claude import redact
 
-        note = self.load(mxid, uid)
+        note = self._load(t)
         if note is None or not note.learning:
             return []
         known = self.recall(note, message, 15)
+        who = "l'utilisateur" if t.personal else "adressé à l'assistant dans le salon"
         prompt = ("Souvenirs déjà connus :\n" + ("\n".join(f"- {s.text}" for s in known) or "- (aucun)")
-                  + f"\n\nDernier message de l'utilisateur :\n{message[:2000]}")
-        raw = self.chat([{"role": "system", "content": EXTRACT}, {"role": "user", "content": prompt}])
+                  + f"\n\nDernier message {who} :\n{message[:2000]}")
+        raw = self.chat([{"role": "system", "content": EXTRACT if t.personal else EXTRACT_SCOPE},
+                         {"role": "user", "content": prompt}])
         candidates = []
         for item in _json_list(raw)[:MAX_NEW_PER_MESSAGE]:
             if redact(item)[1]:  # un secret s'est glissé : on ne garde pas
@@ -462,7 +609,7 @@ class MemoryService:
             return []
         added = []
         with self._lock:
-            note = self.load(mxid, uid)  # relue : elle a pu changer pendant l'extraction
+            note = self._load(t)  # relue : elle a pu changer pendant l'extraction
             if note is None or not note.learning:
                 return []
             self._sync(note)
@@ -474,7 +621,7 @@ class MemoryService:
                 same: list[Souvenir] = []
                 if self.index is not None:
                     try:
-                        hit = self.index.similar(uid, item)
+                        hit = self.index.similar(t.key, item)
                     except Exception:
                         hit = None
                     if hit and hit[1] >= DUPLICATE_SIMILARITY:
@@ -484,7 +631,7 @@ class MemoryService:
             if not added:
                 return []
             note.souvenirs = note.souvenirs[-MAX_SOUVENIRS:]
-            self.save(mxid, note)
+            self._save(t, note)
             self._sync(note)
-        log.info("mémoire de %s : %d souvenir(s) appris", uid, len(added))
+        log.info("mémoire de %s (%s) : %d souvenir(s) appris", t.key, t.kind, len(added))
         return added
