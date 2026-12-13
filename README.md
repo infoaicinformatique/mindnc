@@ -6,7 +6,7 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
 **Contenu de la phase 1**
 - Indexation des **PDF** d'un ou plusieurs dossiers Nextcloud. Le texte natif est extrait sans modèle. Les pages scannées passent par l'OCR d'un modèle de vision (optionnel).
 - Indexation incrémentale : seuls les fichiers nouveaux ou modifiés sont retraités (par etag), et les fichiers supprimés sont retirés de l'index.
-- **Nuit d'indexation 00h30–06h30**, avec `ia-nuit` sur IA-Station : pendant ce créneau, les deux RTX 5090 sont réservées à l'indexation, sans service de discussion. Atlas attend que le modèle de nuit réponde (`PBKB_NIGHT_READY_MINUTES`), puis lui envoie beaucoup de requêtes en même temps : pages scannées, vues de plans et images de vidéos (`PBKB_GPU_WORKERS`, 16), relevé et vote page par page (`PBKB_FACTS_WORKERS`, 4). Le traitement s'arrête proprement 10 minutes avant la fin et reprend la nuit suivante. Le résumé du matin donne les fichiers restants et le nombre de nuits estimé. Une fois le chargement initial terminé, on raccourcit le créneau des deux côtés.
+- **Nuit d'indexation 00h30–06h30**, avec `ia-nuit` sur IA-Station : pendant ce créneau, les deux RTX 5090 sont réservées à l'indexation, sans service de discussion. Atlas attend que le modèle de nuit réponde (`PBKB_NIGHT_READY_MINUTES`), puis lui envoie beaucoup de requêtes en même temps : pages scannées, vues de plans et images de vidéos (`PBKB_GPU_WORKERS`, 16), relevé et vote page par page (`PBKB_FACTS_WORKERS`, 4). Le traitement s'arrête proprement 10 minutes avant la fin et reprend la nuit suivante. Le résumé du matin s'ouvre sur le bilan de la nuit (durée, fichiers vus, indexés et inchangés, erreurs par type, fichiers restants et nombre de nuits estimé), aussi lisible par `pbkb nuit` et l'outil MCP `etat_indexation`. Une fois le chargement initial terminé, on raccourcit le créneau des deux côtés.
 - **Bot « Atlas » dans le chat PBCAN** :
   - il répond en message privé, et dans un salon quand on le mentionne ;
   - il gère le **chiffrement de bout en bout** d'Element ;
@@ -64,6 +64,8 @@ Mise en œuvre du document *Concept — Base de connaissances IA Palm Beach* (AI
   - si Claude est indisponible, la réponse est produite en local.
 
 - **Relecture des désaccords** : les nuits suivantes, une valeur restée en désaccord est relue sur l'image de sa page, avec la question précise (« adresse IP de SW-B2 ? ») : image entière, zooms plus fins (3 × 3) et second modèle de vision. Deux lectures d'accord à la majorité tranchent (« confirmée », ou « exacte » si elle rejoint le DXF). Sinon elle est relue la nuit suivante, 3 nuits au plus (`PBKB_VOTE_REREAD_MAX_TRIES`), 40 valeurs par nuit au plus (`PBKB_VOTE_REREAD_MAX_VALUES`). Une valeur déjà tranchée par une fiche validée n'est pas relue.
+
+- **Qualité des réponses** : `pbkb qualite` pose un jeu de questions types (`config/questions-qualite.yaml`, tous domaines, droits compris), note chaque réponse (sources retrouvées et citées, mots attendus, refus) et signale les régressions par rapport au passage précédent (voir DEPLOIEMENT.md).
 
 - **Banc d'essai** : `pbkb banc-essai <dossiers>` passe une dizaine de vrais documents par toute la chaîne de nuit, sans rien indexer, et mesure, avec un fichier de vérité, la part des valeurs annoncées fiables qui sont justes (voir DEPLOIEMENT.md).
 
@@ -174,6 +176,28 @@ Ajoutez l'entrée affichée dans `config/mcp_tokens.yaml`. Côté Open WebUI :
 Sans en-tête, ou si aucun compte Nextcloud (ou plusieurs) n'a cette adresse, rien n'est visible. Le serveur fait confiance à l'en-tête parce que seul Open WebUI détient le jeton : ne le copiez nulle part ailleurs.
 
 **Mieux, sans secret partagé : connexion par Authentik.** Open WebUI transmet le jeton d'accès Authentik de la personne ; pbkb le vérifie (`PBKB_OIDC_ISSUER`, `PBKB_OIDC_AUDIENCE`) et applique les groupes Nextcloud du compte qui a son e-mail. Réglages complets : `deploy/authentik-openwebui.md`.
+
+### 8. Retours des utilisateurs (👍/👎 d'Open WebUI)
+`pbkb retours` fait le point sur les avis donnés aux réponses dans Open WebUI : taux de satisfaction, motifs des 👎, et la liste des questions qui ont échoué (question, motif, commentaire, début de la réponse, documents cités). Une réponse 👎 sans aucun document cité signale souvent un document absent, non indexé ou mal trouvé.
+
+Confidentialité : Open WebUI garde une copie de toute la conversation avec chaque avis. Le rapport n'en reprend que la question notée et 300 caractères de la réponse ; ni nom, ni e-mail, ni titre, ni reste de la conversation. Comme les questions peuvent toucher tous les domaines (finance…), le rapport est à réserver aux administrateurs.
+
+**Une fois, sans clé** : Administration › Évaluations › Exporter, copier le fichier dans `data/app/` puis
+```bash
+docker compose run --rm api pbkb retours --fichier data/export.json --jours 30
+```
+**Chaque semaine** : dans Open WebUI, autoriser les clés d'API (Administration › Réglages › Général), créer une clé avec un compte administrateur (Réglages › Compte), puis dans `.env` :
+```
+PBKB_OPENWEBUI_URL=https://ia.pbcannes.org
+PBKB_OPENWEBUI_API_KEY=sk-...
+PBKB_FEEDBACK_MODEL=<identifiant du modèle « Assistant documents Palm Beach », vide = tous>
+PBKB_FEEDBACK_NEXTCLOUD_DIR=<dossier Nextcloud réservé aux administrateurs, facultatif>
+```
+et une ligne de cron sur le serveur (lundi 7 h) :
+```
+0 7 * * 1  cd /opt/docker/mindnc && docker compose run --rm api pbkb retours --deposer >/dev/null 2>&1
+```
+Les rapports sont dans `data/app/retours/` (les 26 derniers sont gardés). Sans `--deposer`, rien ne part vers Nextcloud.
 
 ## Développement
 ```bash
