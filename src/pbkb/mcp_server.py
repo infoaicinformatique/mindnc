@@ -8,6 +8,16 @@ Les jetons sont décrits dans config/mcp_tokens.yaml (seule leur empreinte SHA-2
         sha256: "<empreinte>"
         groups: [kb-technique]     # ou [__admin__] pour tout voir
         memoire: "@jean.dupont:matrix.pbcannes.org"   # facultatif : mémoire de cette personne seule
+      - name: openwebui
+        sha256: "<empreinte>"
+        delegue: true              # droits de la personne qui pose la question, pas du jeton
+
+Jeton « délégué » (`delegue: true`) : le client est un service partagé (Open WebUI) qui indique, à
+chaque appel, l'e-mail de la personne connectée dans l'en-tête PBKB_MCP_USER_HEADER
+(X-OpenWebUI-User-Email par défaut). Les documents visibles sont alors ceux des groupes Nextcloud du
+compte ayant cette adresse, exactement comme dans Atlas ; `groups` est ignoré. Sans en-tête, ou si
+aucun compte (ou plusieurs) n'a cette adresse : rien n'est visible. Le serveur croit l'en-tête parce
+que seul ce client détient le jeton : il doit rester secret, sur la machine du client.
 
 Un jeton ne donne accès qu'à la mémoire de la personne indiquée par `memoire` (la même que celle
 d'Atlas dans le chat) ; sans `memoire`, les outils de mémoire refusent.
@@ -17,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import secrets
 from pathlib import Path
 
@@ -24,9 +35,11 @@ import yaml
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 
 from .services import Services, get_services
+
+log = logging.getLogger("pbkb.mcp")
 
 
 def new_token() -> tuple[str, str]:
@@ -49,15 +62,45 @@ class YamlTokenVerifier:
             if hmac.compare_digest(str(c.get("sha256", "")), digest):
                 return AccessToken(token=token, client_id=str(c["name"]), scopes=["kb"],
                                    claims={"groups": [str(g) for g in c.get("groups", [])],
+                                           "delegue": c.get("delegue") is True,
                                            "memoire": str(c.get("memoire") or "")})
         return None
 
 
-def _caller_groups() -> list[str]:
+def _header(ctx: Context | None, name: str) -> str:
+    """Valeur d'un en-tête de la requête HTTP en cours (nom insensible à la casse), ou ""."""
+    headers = ctx.headers if ctx is not None else None
+    if not headers:
+        return ""
+    value = headers.get(name)
+    if value is None:
+        value = next((v for k, v in headers.items() if k.lower() == name.lower()), None)
+    return str(value or "").strip()
+
+
+def caller_groups(svc: Services, ctx: Context | None = None) -> list[str]:
+    """Groupes du client : ceux du jeton, ou, pour un jeton délégué, ceux du compte Nextcloud de la
+    personne indiquée dans l'en-tête. En cas de doute (en-tête absent, compte introuvable ou
+    ambigu, Nextcloud injoignable) : aucun groupe, donc aucun document."""
     at = get_access_token()
     if at is None:
         return []
-    return list((at.claims or {}).get("groups", []))
+    claims = at.claims or {}
+    if not claims.get("delegue"):
+        return list(claims.get("groups", []))
+    email = _header(ctx, svc.s.mcp_user_header)
+    if not email:
+        log.warning("jeton délégué %s sans en-tête %s : aucun document visible", at.client_id, svc.s.mcp_user_header)
+        return []
+    try:
+        uid = svc.nc.user_by_email(email)
+        if uid is None:
+            log.warning("jeton délégué %s : aucun compte Nextcloud unique pour %s", at.client_id, email)
+            return []
+        return list(svc.nc.user_groups(uid))
+    except Exception as e:  # Nextcloud injoignable : refuser plutôt qu'ouvrir
+        log.warning("jeton délégué %s : groupes de %s introuvables (%s)", at.client_id, email, e)
+        return []
 
 
 def budget(results: list[dict], max_chars: int) -> list[dict]:
@@ -111,13 +154,13 @@ def build_mcp(services: Services | None = None) -> MCPServer:
     )
 
     @mcp.tool()
-    def search_documents(query: str, limit: int = 8) -> list[dict]:
+    def search_documents(query: str, ctx: Context, limit: int = 8) -> list[dict]:
         """Recherche sémantique dans la base de connaissances. Renvoie des extraits avec
         document, page, lien Nextcloud et score. Limité aux documents autorisés pour ce client.
         Les mots de passe, codes et clés sont masqués : consulter le document source."""
         from .claude import redact
 
-        groups = svc.acl().effective(_caller_groups())
+        groups = svc.acl().effective(caller_groups(svc, ctx))
         from .answer import query_vector
 
         vec = query_vector(svc.embedder, query)
@@ -129,20 +172,20 @@ def build_mcp(services: Services | None = None) -> MCPServer:
         ], svc.s.mcp_max_chars)
 
     @mcp.tool()
-    def ask(question: str) -> str:
+    def ask(question: str, ctx: Context) -> str:
         """Pose une question ; la réponse est rédigée par le modèle local à partir des seuls
         documents autorisés, avec citations [n] et liste des sources."""
-        return svc.ask(question, svc.acl().effective(_caller_groups())).text
+        return svc.ask(question, svc.acl().effective(caller_groups(svc, ctx))).text
 
     @mcp.tool()
-    def list_contradictions() -> list[dict]:
+    def list_contradictions(ctx: Context) -> list[dict]:
         """Contradictions ouvertes entre documents (ou écarts avec une fiche validée), limitées
         aux documents autorisés pour ce client."""
         import json as _json
 
         if svc.facts is None:
             return []
-        allowed = set(svc.acl().effective(_caller_groups()))
+        allowed = set(svc.acl().effective(caller_groups(svc, ctx)))
         visible = (svc.facts.visible_contradiction(c, allowed) for c in svc.facts.contradictions())
         return [{"equipement": c["entity"], "attribut": c["attribute"],
                  "type": c["kind"], "depuis": c["first_seen"][:10], "versions": _json.loads(c["detail"])}

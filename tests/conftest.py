@@ -51,6 +51,7 @@ class FakeNextcloud:
         # path -> (etag, data)
         self.files = files
         self.groups = {}
+        self.emails = {}   # e-mail -> uid
 
     def walk(self, root):
         return [RemoteFile(path=p, file_id=str(abs(hash(p)) % 10**8), etag=e, content_type="application/pdf",
@@ -68,6 +69,9 @@ class FakeNextcloud:
 
     def user_groups(self, uid):
         return self.groups.get(uid, [])
+
+    def user_by_email(self, email):
+        return self.emails.get(email.strip().lower())
 
 
 @pytest.fixture
