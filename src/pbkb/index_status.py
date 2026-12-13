@@ -113,5 +113,10 @@ def describe(groups: list[str], data_dir: str | Path = "data") -> str:
             lines.append(f"Aucune indexation en cours. Dernière mise à jour de l'index {_when(mtime)}.")
     else:
         lines.append("L'index n'a pas encore été construit.")
+    from .night_report import read, short
+
+    night = read(data_dir)
+    if night:
+        lines.append(short(night))
     lines.append("Les nouveaux documents sont indexés chaque nuit.")
     return "\n".join(lines)

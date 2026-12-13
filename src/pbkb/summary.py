@@ -17,17 +17,23 @@ def _visible(groups_json: str, allowed: set[str] | None) -> bool:
     return bool(set(json.loads(groups_json or "[]")) & allowed)
 
 
-def build_summary(facts: FactStore, ingest_summary: str, resolved: int, allowed_groups: set[str] | None = None,
-                  today: dt.date | None = None, max_items: int = 30) -> str:
+def build_summary(facts: FactStore | None, ingest_summary: str, resolved: int, allowed_groups: set[str] | None = None,
+                  today: dt.date | None = None, max_items: int = 30, night_block: str = "") -> str:
+    """Résumé du matin. `night_block` (bilan de la nuit en Markdown) remplace la ligne `ingest_summary` ;
+    sans relevé des valeurs (`facts` None), le résumé se limite à ce bilan."""
     today = today or dt.date.today()
     # Contradictions recalculées sur les seules sources visibles (le champ « groups » est une union).
     def visible(rows):
         return [v for v in (facts.visible_contradiction(c, allowed_groups) for c in rows) if v is not None]
 
+    head = [f"# Résumé du matin — {today.strftime('%d/%m/%Y')}", ""]
+    head += [night_block.rstrip(), ""] if night_block else [f"**Indexation de la nuit** : {ingest_summary}.", ""]
+    if facts is None:
+        return "\n".join(head).rstrip() + "\n"
     new = visible(facts.contradictions(unreported_only=True))
     still = [c for c in visible(facts.contradictions()) if c["reported"]]
     disagreements = [r for r in facts.disagreements() if _visible(r["groups"], allowed_groups)]
-    lines = [f"# Résumé du matin — {today.strftime('%d/%m/%Y')}", "", f"**Indexation de la nuit** : {ingest_summary}.", ""]
+    lines = head
     if new:
         lines.append(f"## ⚠️ {len(new)} nouvelle(s) contradiction(s) à trancher")
         for c in new[:max_items]:
