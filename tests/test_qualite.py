@@ -35,7 +35,7 @@ def test_score_full_and_partial():
                     contient=[["lanterneau", "lanterneaux"], "désenfumage"], exclut=["4,20"])
     text = "Les lanterneaux de DESENFUMAGE sont reçus [1].\n\n**Sources**\n[1] PV ARTELIA"
     crit, det = ql.score_question(q, text, [hit("PV ARTELIA.pdf")], [hit("PV ARTELIA.pdf"), hit("PCM5.pdf")])
-    assert crit == {"recherche": True, "citation": True, "contenu": True, "exclusion": True}
+    assert crit == {"réponse": True, "recherche": True, "citation": True, "contenu": True, "exclusion": True}
     assert "2/2" in det["recherche"]
     # mots attendus présents seulement dans la liste des sources : ne comptent pas
     crit, det = ql.score_question(q, "Rien [1].\n\n**Sources**\n[1] lanterneaux désenfumage", [], [])
@@ -46,14 +46,40 @@ def test_refusal():
     q = ql.Question("r", "Coupe du monde ?", attendu="refus")
     ok, _ = ql.score_question(q, "Je ne trouve pas cette information dans les documents auxquels vous avez accès.", [], [])
     assert ok == {"refus": True}
+    # refus suivi des extraits écartés, cités : c'est bien un refus (cas réel du 13/12)
+    text = ("Je ne trouve pas cette information dans les documents auxquels vous avez accès. Les extraits "
+            "concernent un devis Bacchus [1] et des fiches Hilti [2] — aucun ne traite de football.")
+    ok, det = ql.score_question(q, text, [hit("bacchus.pdf"), hit("hilti.pdf")], [])
+    assert ok == {"refus": True} and "2 extrait(s)" in det["refus"]
     bad, det = ql.score_question(q, "La France [1].", [hit("x.pdf")], [])
     assert bad == {"refus": False} and "1 source" in det["refus"]
+    # « je ne trouve pas » loin dans une vraie réponse n'est pas un refus
+    long = "Le TGBT1 est alimenté par le transformateur n° 1 [1]. " * 6 + "Je ne trouve pas sa puissance."
+    assert not ql.is_refusal(long)
+
+
+def test_answer_expected_but_refused():
+    q = ql.Question("c", "Surface ?", sources=["RDP Z2"], contient=["m²"])
+    crit, det = ql.score_question(q, "Je ne trouve pas cette information. Plan : 54.17 m² [1].",
+                                  [hit("PLAN CFA - RDP Z2.pdf")], [])
+    assert crit["réponse"] is False and det["réponse"] == "la base n'a pas su répondre"
+    q.refus_accepte = True
+    assert "réponse" not in ql.score_question(q, "Je ne trouve pas.", [], [])[0]
+
+
+def test_source_words_in_any_order():
+    h = hit("C20002906 - PLAN DOE CFA - PALM BEACH - R+2-Z1.pdf")
+    q = ql.Question("l", "?", sources=["DOE CFA R+2", "ARTELIA"])
+    crit, det = ql.score_question(q, "Lanterneaux 140x140 [1].", [h], [h])
+    assert crit["recherche"] and crit["citation"] and det["citation"].startswith("1/2")
+    assert not ql._matches("CFA R+1", h)
+    assert ql._matches("PCM5 CERFA", hit("PCM5_PALM_CP_PC40-0_CERFA.pdf"))
 
 
 def test_without_sources_requires_citation():
     q = ql.Question("s", "?")
-    assert ql.score_question(q, "Oui.", [], [])[0] == {"sourcée": False}
-    assert ql.score_question(q, "Oui [1].", [hit("a.pdf")], [])[0] == {"sourcée": True}
+    assert ql.score_question(q, "Oui.", [], [])[0] == {"réponse": True, "sourcée": False}
+    assert ql.score_question(q, "Oui [1].", [hit("a.pdf")], [])[0] == {"réponse": True, "sourcée": True}
 
 
 def test_run_compare_and_report(tmp_path):

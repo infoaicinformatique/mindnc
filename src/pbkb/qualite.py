@@ -7,11 +7,14 @@ pose chaque question exactement comme Atlas et Open WebUI (mêmes droits, même 
 modèle), note chaque critère, et compare au passage précédent pour signaler les régressions.
 
 Critères notés pour une question (seuls ceux qui sont renseignés comptent) :
-- recherche : au moins une source attendue parmi les extraits retrouvés ;
+- réponse   : la base répond au lieu de dire qu'elle ne trouve pas (sauf « refus_accepte: true ») ;
+- recherche : au moins une source attendue parmi les extraits retrouvés (chaque mot de la source
+              attendue doit figurer dans le chemin ou le nom du document, dans n'importe quel ordre) ;
 - citation  : au moins une source attendue parmi les sources citées dans la réponse ;
 - contenu   : tous les mots attendus sont présents (une liste = l'un des mots au choix) ;
 - exclusion : aucun mot interdit (valeur fausse connue, autre domaine…) ;
-- refus     : pour « attendu: refus », la réponse dit ne pas trouver et ne cite rien ;
+- refus     : pour « attendu: refus », la réponse commence par dire qu'elle ne trouve pas (les extraits
+              écartés qu'elle cite ensuite ne comptent pas) ;
 - sourcée   : sans autre critère de source, la réponse cite au moins un document ;
 - juge      : avec --juge et une réponse de référence, le modèle compare (note 0, 1 ou 2).
 """
@@ -54,6 +57,7 @@ class Question:
     exclut: list[str] = field(default_factory=list)
     attendu: str = ""            # "refus" : la base ne doit pas répondre
     reponse: str = ""            # réponse de référence (relecture humaine et --juge)
+    refus_accepte: bool = False  # « je ne trouve pas » est aussi une bonne réponse (ex. secret masqué)
     a_valider: bool = False      # question proposée, attendus pas encore confirmés par un humain
     actif: bool = True
 
@@ -110,8 +114,10 @@ class Result:
 
 
 def _matches(expected: str, hit) -> bool:
-    e = norm(expected)
-    return e in norm(getattr(hit, "path", "")) or e in norm(getattr(hit, "name", ""))
+    """Chaque mot attendu figure dans le chemin ou le nom du document, dans n'importe quel ordre :
+    « CFA R+2 » reconnaît « PLAN DOE CFA - PALM BEACH - R+2-Z1.pdf »."""
+    where = norm(getattr(hit, "path", "")) + " " + norm(getattr(hit, "name", ""))
+    return all(w in where for w in norm(expected).split())
 
 
 def _found(expected: list[str], hits) -> list[str]:
@@ -124,19 +130,24 @@ def body(answer_text: str) -> str:
 
 
 def is_refusal(answer_text: str) -> bool:
-    t = norm(body(answer_text))
-    return any(r in t for r in REFUS)
+    """La réponse commence par dire qu'elle ne trouve pas. Le modèle cite souvent ensuite les extraits
+    qu'il a écartés (« les extraits concernent un devis… [1] ») : ces citations n'annulent pas le refus."""
+    t = norm(body(answer_text)).strip()
+    return any(r in t[:250] for r in REFUS)
 
 
 def score_question(q: Question, answer_text: str, cited: list, retrieved: list) -> tuple[dict, dict]:
     crit, det = {}, {}
     text = norm(body(answer_text))
+    refused = is_refusal(answer_text)
     if q.attendu == "refus":
-        ok = is_refusal(answer_text) and not cited
-        crit["refus"] = ok
-        det["refus"] = "refus correct" if ok else (
-            f"a répondu en citant {len(cited)} source(s)" if cited else "pas de refus clair")
+        crit["refus"] = refused
+        det["refus"] = ("refus correct" + (f" ({len(cited)} extrait(s) écarté(s) cité(s))" if cited else "")
+                        if refused else f"a répondu au lieu de refuser ({len(cited)} source(s) citée(s))")
         return crit, det
+    if not q.refus_accepte:
+        crit["réponse"] = not refused
+        det["réponse"] = "la base n'a pas su répondre" if refused else "réponse donnée"
     if q.sources:
         got = _found(q.sources, retrieved)
         crit["recherche"] = bool(got)
@@ -161,8 +172,6 @@ def score_question(q: Question, answer_text: str, cited: list, retrieved: list) 
         bad = [x for x in q.exclut if norm(x) in text]
         crit["exclusion"] = not bad
         det["exclusion"] = "aucun mot interdit" if not bad else "contient : " + ", ".join(bad)
-    if is_refusal(answer_text) and not cited:
-        det["refus"] = "la base n'a pas su répondre"
     return crit, det
 
 
