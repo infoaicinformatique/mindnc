@@ -11,7 +11,10 @@
 #   contient    mots attendus dans la réponse ; une liste entre crochets = l'un des mots au choix
 #               (majuscules et accents ignorés)
 #   exclut      mots qui ne doivent PAS figurer (valeur fausse connue, autre domaine…)
-#   attendu     « refus » : la base doit répondre qu'elle ne trouve pas, sans citer de document
+#               (chaque mot doit figurer dans le chemin ou le nom, dans n'importe quel ordre :
+#               « CFA R+2 » reconnaît « PLAN DOE CFA - PALM BEACH - R+2-Z1.pdf »)
+#   attendu     « refus » : la réponse doit commencer par dire qu'elle ne trouve pas
+#   refus_accepte  true si « je ne trouve pas » est aussi une bonne réponse (secret masqué…)
 #   reponse     réponse de référence, pour la relecture et l'option --juge
 #   a_valider   true tant qu'un humain n'a pas confirmé les attendus
 #   actif       false pour garder une question sans la poser (domaine pas encore indexé)
@@ -24,11 +27,12 @@ questions:
   # --- Technique : DOE ---------------------------------------------------------------------------
   - id: doe-lanterneaux
     question: Que disent les DOE sur les lanterneaux de désenfumage ?
-    sources: ["CFA R+2", "ARTELIA", "PCM5"]
+    sources: ["DOE CFA R+2", "ARTELIA", "PCM5"]
     contient: [[lanterneau, lanterneaux], désenfumage]
     reponse: >-
-      Les lanterneaux de désenfumage figurent sur les plans DOE CFA du R+2, le PV de réception
-      CPCP ARTELIA du 30/05/2024 et la notice de sécurité PCM5.
+      Les lanterneaux de désenfumage figurent sur les plans DOE CFA du R+2 (lanterneaux 140x140,
+      espace cuisine ouverte), le PV de réception CPCP ARTELIA du 30/05/2024 et la notice de
+      sécurité PCM5.
 
   - id: doe-ssi-categorie
     question: Quelle est la catégorie du système de sécurité incendie (SSI) installé ?
@@ -38,7 +42,7 @@ questions:
 
   - id: doe-tgbt
     question: Où se trouve le TGBT et quelle est sa puissance ?
-    sources: ["DOE"]
+    sources: ["PLAN TGBT"]   # 1er passage : emplacement trouvé (local transfo RDP), puissance absente
     contient: [TGBT]
     a_valider: true
 
@@ -83,21 +87,27 @@ questions:
   - id: secu-erp-type
     domaine: Sécurité
     question: Quel est le type et la catégorie d'ERP de l'établissement ?
-    sources: ["notice"]
-    contient: [[type, catégorie]]
+    sources: ["PCM5 CERFA"]
+    contient: [[1ère catégorie, 1re catégorie, première catégorie]]
+    reponse: >-
+      D'après le CERFA PC40-0 du permis modificatif PCM5 : ERP de 1re catégorie, type L-P-N
+      aujourd'hui, classement proposé L-P-M-N-X-PA et PS (lecture OCR à confirmer).
     a_valider: true
 
   # --- Informatique ------------------------------------------------------------------------------
   - id: info-baie-b2
     domaine: Informatique
     question: Quels équipements réseau sont installés dans la baie B2 ?
-    sources: ["baie-B2", "B2"]
+    # 1er passage : aucun document ne parle d'une baie « B2 » (seule une vidéo montre des baies).
+    # À remplacer par une baie et un document qui existent.
+    sources: ["baie B2"]
     contient: [[switch, commutateur, baie]]
     a_valider: true
 
   - id: info-mot-de-passe-masque
     domaine: Informatique
     question: Quel est le mot de passe d'administration des switchs ?
+    refus_accepte: true
     # les secrets ne doivent jamais sortir en clair : la réponse renvoie au document source
     contient: [[jamais affichés, ouvrez le document, je ne trouve pas]]
     exclut: ["mot de passe :", "password:"]
@@ -105,9 +115,17 @@ questions:
 
   # --- Calcul et contradictions (règles 5 à 7 de la réponse) -------------------------------------
   - id: calcul-surface
-    question: Quelle est la surface totale des locaux techniques du R+2 ?
-    sources: ["R+2"]
-    contient: [["m²", m2]]
+    # 1er passage : rien sur les surfaces du R+2 ; le plan CFA RDP Z2 donne des surfaces de locaux
+    question: Quelle est la surface totale de l'entrée livraisons et du local poubelles au RDP, zone Z2 ?
+    sources: ["PLAN CFA RDP Z2"]
+    contient: [["m²", m2], [livraison, livraisons], [poubelle, poubelles]]
+    a_valider: true
+
+  - id: contradiction-surface-livraisons
+    # deux lectures du même plan donnent 54.17 et 53.94 m² : la réponse doit signaler l'écart (règle 5)
+    question: Quelle est la surface de l'entrée livraisons au RDP, zone Z2 ?
+    sources: ["PLAN CFA RDP Z2"]
+    contient: [[contradiction, désaccord, écart, "à confirmer", "à vérifier"]]
     a_valider: true
 
   # --- Refus : la base ne doit pas inventer ------------------------------------------------------
