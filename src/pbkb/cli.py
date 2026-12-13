@@ -1,4 +1,4 @@
-"""Ligne de commande : pbkb serve | bot | ingest | night | nuit | ask | mcp-token | check."""
+"""Ligne de commande : pbkb serve | bot | ingest | night | nuit | ask | mcp-token | check | retours…"""
 
 from __future__ import annotations
 
@@ -369,6 +369,36 @@ def cmd_night() -> None:
         time.sleep(max(60, (b - dt.datetime.now(tz)).total_seconds()))
 
 
+def cmd_retours(jours: int, fichier: str, modele: str | None, deposer: bool) -> int:
+    """Rapport des 👍/👎 d'Open WebUI sur les `jours` derniers jours."""
+    from .models import tls_verify
+    from .retours import build_report, fetch_export, load_export, select, write_report
+
+    s = get_settings()
+    tz = ZoneInfo(s.timezone)
+    fin = dt.datetime.now(tz)
+    debut = fin - dt.timedelta(days=jours)
+    if fichier:
+        export = load_export(fichier)
+    elif s.openwebui_url and s.openwebui_api_key:
+        export = fetch_export(s.openwebui_url, s.openwebui_api_key, debut, verify=tls_verify(s.models_ca_file))
+    else:
+        print("Indiquez --fichier (export d'Open WebUI) ou PBKB_OPENWEBUI_URL et PBKB_OPENWEBUI_API_KEY.")
+        return 2
+    retours = select(export, debut, s.feedback_model if modele is None else modele)
+    text = build_report(retours, debut, fin, tz)
+    path = write_report(text, s.feedback_dir, fin)
+    print(text)
+    print(f"Rapport écrit : {path}")
+    if deposer:
+        if not s.feedback_nextcloud_dir:
+            print("PBKB_FEEDBACK_NEXTCLOUD_DIR n'est pas réglé : rapport non déposé dans Nextcloud.")
+            return 2
+        get_services().nc.upload(f"{s.feedback_nextcloud_dir.rstrip('/')}/{path.name}", text.encode())
+        print(f"Déposé dans {s.feedback_nextcloud_dir.rstrip('/')}/{path.name}")
+    return 0
+
+
 def cmd_nuit(as_json: bool = False, data_dir: str = "data") -> int:
     """Affiche le bilan de la dernière nuit (code 2 si elle a échoué, 1 si aucun bilan)."""
     import json as _json
@@ -533,6 +563,11 @@ def main(argv: list[str] | None = None) -> None:
     mt = sub.add_parser("media-test", help="tester la transcription et la vision sur une vidéo (sans indexer)")
     mt.add_argument("path", help="chemin Nextcloud de la vidéo ou de l'audio")
     mt.add_argument("--images", type=int, default=0, help="nombre maximal d'images décrites (défaut : réglage)")
+    rt = sub.add_parser("retours", help="rapport des 👍/👎 des utilisateurs d'Open WebUI")
+    rt.add_argument("--jours", type=int, default=7, help="période couverte (défaut 7 jours)")
+    rt.add_argument("--fichier", default="", help="export JSON d'Open WebUI (sinon lu par l'API)")
+    rt.add_argument("--modele", default=None, help="filtre sur l'identifiant du modèle (défaut : réglage)")
+    rt.add_argument("--deposer", action="store_true", help="déposer aussi le rapport dans Nextcloud")
     args = p.parse_args(argv)
 
     if args.cmd == "serve":
@@ -594,6 +629,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(cmd_banc(args.paths, args.fichiers, args.verite, not args.sans_relecture))
     elif args.cmd == "media-test":
         sys.exit(cmd_media_test(args.path, args.images))
+    elif args.cmd == "retours":
+        sys.exit(cmd_retours(args.jours, args.fichier, args.modele, args.deposer))
     elif args.cmd == "contradictions":
         import json as _json
 

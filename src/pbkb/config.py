@@ -147,6 +147,12 @@ class Settings(BaseSettings):
     summary_room: str = ""  # salon Matrix (ex. !abc:matrix.pbcannes.org ou #base-connaissances:matrix.pbcannes.org)
     summary_groups: str = ""  # ne montrer que les documents de ces groupes (vide = tout)
     summary_nextcloud_dir: str = ""  # dépôt du résumé dans Nextcloud (ex. /Base de connaissances/_Cerveau/_Résumés)
+    # Retours des utilisateurs d'Open WebUI (👍/👎) : `pbkb retours`
+    openwebui_url: str = ""  # ex. https://ia.pbcannes.org
+    openwebui_api_key: str = ""  # clé d'API d'un administrateur d'Open WebUI (lecture des évaluations)
+    feedback_model: str = ""  # ne garder que les modèles dont l'identifiant contient ce texte (vide = tous)
+    feedback_dir: str = "data/retours"  # rapports (les 26 derniers sont gardés)
+    feedback_nextcloud_dir: str = ""  # dépôt du rapport dans Nextcloud (dossier réservé aux administrateurs)
 
     # Mémoire par utilisateur : une note Markdown par personne dans l'espace du compte de service,
     # partagée avec elle seule (lisible dans Nextcloud ou Obsidian). Jamais d'extrait de document.
