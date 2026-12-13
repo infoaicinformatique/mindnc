@@ -173,6 +173,28 @@ Sans en-tête, ou si aucun compte Nextcloud (ou plusieurs) n'a cette adresse, ri
 
 **Mieux, sans secret partagé : connexion par Authentik.** Open WebUI transmet le jeton d'accès Authentik de la personne ; pbkb le vérifie (`PBKB_OIDC_ISSUER`, `PBKB_OIDC_AUDIENCE`) et applique les groupes Nextcloud du compte qui a son e-mail. Réglages complets : `deploy/authentik-openwebui.md`.
 
+### 8. Retours des utilisateurs (👍/👎 d'Open WebUI)
+`pbkb retours` fait le point sur les avis donnés aux réponses dans Open WebUI : taux de satisfaction, motifs des 👎, et la liste des questions qui ont échoué (question, motif, commentaire, début de la réponse, documents cités). Une réponse 👎 sans aucun document cité signale souvent un document absent, non indexé ou mal trouvé.
+
+Confidentialité : Open WebUI garde une copie de toute la conversation avec chaque avis. Le rapport n'en reprend que la question notée et 300 caractères de la réponse ; ni nom, ni e-mail, ni titre, ni reste de la conversation. Comme les questions peuvent toucher tous les domaines (finance…), le rapport est à réserver aux administrateurs.
+
+**Une fois, sans clé** : Administration › Évaluations › Exporter, copier le fichier dans `data/app/` puis
+```bash
+docker compose run --rm api pbkb retours --fichier data/export.json --jours 30
+```
+**Chaque semaine** : dans Open WebUI, autoriser les clés d'API (Administration › Réglages › Général), créer une clé avec un compte administrateur (Réglages › Compte), puis dans `.env` :
+```
+PBKB_OPENWEBUI_URL=https://ia.pbcannes.org
+PBKB_OPENWEBUI_API_KEY=sk-...
+PBKB_FEEDBACK_MODEL=<identifiant du modèle « Assistant documents Palm Beach », vide = tous>
+PBKB_FEEDBACK_NEXTCLOUD_DIR=<dossier Nextcloud réservé aux administrateurs, facultatif>
+```
+et une ligne de cron sur le serveur (lundi 7 h) :
+```
+0 7 * * 1  cd /opt/docker/mindnc && docker compose run --rm api pbkb retours --deposer >/dev/null 2>&1
+```
+Les rapports sont dans `data/app/retours/` (les 26 derniers sont gardés). Sans `--deposer`, rien ne part vers Nextcloud.
+
 ## Développement
 ```bash
 python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
