@@ -74,7 +74,7 @@ Le script :
    ```bash
    docker compose run --rm api pbkb mcp-token --name hermes --groups kb-technique
    ```
-5. **Sauvegardes** : ajouter `/opt/mindnc/.env`, `config/` et **`data/app/`** à la sauvegarde. `data/app/` contient les clés de chiffrement du bot et le fichier `facts.db` ; l'index Qdrant peut toujours être reconstruit.
+5. **Sauvegardes** : `deploy/sauvegarde.sh` (`.env`, `config/`, `data/app/` avec les clés de chiffrement du bot, instantanés Qdrant) et sa restauration d'essai `--verifier` ; voir `deploy/securite-sauvegarde.md`, qui couvre aussi Open WebUI et le durcissement.
 
 ## Droits dans les salons
 
