@@ -39,11 +39,37 @@ SECRET_PATTERNS = [
 ]
 
 
+# Mots courants qui suivent un mot-clé sans être un secret (« identifiant une baie », « le PIN du lecteur »)
+COMMON_WORDS = {"un", "une", "le", "la", "les", "l", "de", "du", "des", "d", "et", "ou", "à", "a", "au", "aux",
+                "en", "pour", "par", "sur", "dans", "avec", "sans", "qui", "que", "dont", "ce", "cet", "cette",
+                "ces", "son", "sa", "ses", "leur", "leurs", "mon", "ma", "mes", "votre", "vos", "notre", "nos",
+                "n", "ne", "pas", "plus", "est", "sont", "non", "oui"}
+
+
+# Mots-clés qui sont aussi des mots ordinaires : sans séparateur, la valeur doit avoir l'air d'un secret
+WEAK_KEYWORDS = {"identifiant", "identifiants", "pin", "secret", "token", "jeton"}
+
+
+def looks_secret(keyword: str, value: str) -> bool:
+    """Valeur qui suit un mot-clé SANS séparateur (« code alarme 4242 », « mdp Azerty123! »). Un mot courant
+    n'est jamais masqué (« le mot de passe de la GTB », « identifiant une baie ») ; après un mot-clé faible
+    (identifiant, PIN, jeton…), seule une valeur avec chiffre, symbole ou majuscule interne l'est.
+    Avec « : », « = » ou « est », tout est masqué."""
+    core = value.rstrip(".,;)»\"'’")
+    if not core or core.lower().strip("«(\"'’") in COMMON_WORDS:
+        return False
+    if keyword.lower() not in WEAK_KEYWORDS:
+        return True
+    return bool(re.search(r"[\d_\W]", core) or re.search(r"[a-zà-ÿ][A-Z]", core))
+
+
 def redact(text: str) -> tuple[str, int]:
     n = 0
 
     def keep_label(m: re.Match) -> str:
         nonlocal n
+        if m.lastindex and m.lastindex >= 3 and not m.group(2).strip() and not looks_secret(m.group(1), m.group(3)):
+            return m.group(0)
         n += 1
         return f"{m.group(1)}{m.group(2)}[MASQUÉ]" if m.lastindex and m.lastindex >= 3 else "[MASQUÉ]"
 

@@ -147,3 +147,14 @@ def test_cli_qualite(tmp_path, monkeypatch, store):
     assert e.value.code == 0
     reports = list((tmp_path / "data/qualite").glob("*/rapport.md"))
     assert len(reports) == 1 and "Score global : 100 %" in reports[0].read_text(encoding="utf-8")
+
+
+def test_compare_ignores_new_criteria():
+    before = {"g": {"criteres": {"recherche": True, "citation": True}, "score": 1.0, "etat": "OK"},
+              "b": {"criteres": {"recherche": False, "contenu": True}, "score": 0.5, "etat": "ÉCHEC"},
+              "c": {"criteres": {"contenu": True}, "score": 1.0, "etat": "OK"}}
+    g = ql.Result("g", "T", "?", criteres={"réponse": False, "recherche": True, "citation": True})
+    b = ql.Result("b", "T", "?", criteres={"réponse": False, "recherche": False, "contenu": True})
+    c = ql.Result("c", "T", "?", criteres={"contenu": False})
+    worse, better = ql.compare([g, b, c], before)
+    assert worse == [("c", "OK", "ÉCHEC", ["contenu"])] and better == []
