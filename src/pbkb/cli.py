@@ -1,4 +1,4 @@
-"""Ligne de commande : pbkb serve | bot | ingest | night | ask | mcp-token | check."""
+"""Ligne de commande : pbkb serve | bot | ingest | night | ask | mcp-token | check | qualite…"""
 
 from __future__ import annotations
 
@@ -141,6 +141,56 @@ def cmd_banc(paths: list[str], n: int, verite: str, relecture: bool) -> int:
         print(f"Pour mesurer la justesse : compléter {out}/verite-a-completer.csv (colonne valeur_juste), "
               f"puis relancer avec --verite {out}/verite-a-completer.csv")
     return 0
+
+
+def cmd_qualite(fichier: str, domaines: list[str], ids: list[str], juge: bool, tout: bool) -> int:
+    """Pose le jeu de questions types comme Atlas et Open WebUI, note les réponses et signale les régressions."""
+    from pathlib import Path
+
+    from . import qualite as ql
+    from .answer import retrieve
+
+    questions = [q for q in ql.load_questions(fichier) if q.actif or tout]
+    if domaines:
+        wanted = {ql.norm(d) for d in domaines}
+        questions = [q for q in questions if ql.norm(q.domaine) in wanted]
+    if ids:
+        questions = [q for q in questions if q.id in ids]
+    if not questions:
+        print("Aucune question à poser (vérifiez --domaine, --id, ou « actif » dans le fichier).")
+        return 1
+    svc = get_services()
+    acl = svc.acl()
+
+    def groups_for(q):
+        if q.email:
+            uid = svc.nc.user_by_email(q.email)
+            if not uid:
+                raise ValueError(f"aucun compte Nextcloud avec l'adresse {q.email}")
+            return svc.groups_for_user(uid)
+        if q.utilisateur:
+            return svc.groups_for_user(q.utilisateur)
+        return acl.effective(q.groupes)
+
+    base = Path("data/qualite")
+    out = base / ql.stamp()
+    meta = {"date": dt.datetime.now().strftime("%d/%m/%Y %H:%M"), "fichier": fichier,
+            "modeles": {"réponse": svc.llm.model, "embeddings": svc.embedder.model,
+                        "Claude": "activé" if svc.claude else "désactivé"},
+            "juge": juge}
+    print(f"{len(questions)} question(s) ; résultats dans {out}")
+    results = ql.run(questions, groups_for, lambda text, groups: svc.ask(text, groups),
+                     lambda text, groups: retrieve(text, groups, svc.store, svc.embedder, svc.s.top_k),
+                     chat=svc.llm.chat if juge else None)
+    before = ql.previous(base)
+    worse, better = ql.compare(results, before)
+    ql.save(results, out, meta)
+    run_name = next(iter(before.values()))["_run"] if before else ""
+    text = ql.report(results, meta, worse, better, run_name)
+    (out / "rapport.md").write_text(text, encoding="utf-8")
+    print("\n" + text)
+    print(f"Rapport : {out}/rapport.md (dans le conteneur : /app/{out}/rapport.md)")
+    return 2 if worse else 0
 
 
 def cmd_media_test(path: str, max_frames: int) -> int:
@@ -478,6 +528,14 @@ def main(argv: list[str] | None = None) -> None:
     be.add_argument("--fichiers", type=int, default=10, help="nombre de fichiers au plus (défaut 10)")
     be.add_argument("--verite", default="", help="CSV fichier;equipement;attribut;valeur des valeurs justes")
     be.add_argument("--sans-relecture", action="store_true", help="ne pas relire les valeurs en désaccord")
+    qu = sub.add_parser("qualite", help="poser le jeu de questions types et noter les réponses "
+                                        "(détecte les régressions après une mise à jour)")
+    qu.add_argument("--fichier", default="config/questions-qualite.yaml", help="jeu de questions (YAML)")
+    qu.add_argument("--domaine", action="append", default=[], help="seulement ce domaine (répétable)")
+    qu.add_argument("--id", action="append", default=[], help="seulement cette question (répétable)")
+    qu.add_argument("--juge", action="store_true",
+                    help="faire aussi comparer chaque réponse à la réponse de référence par le modèle")
+    qu.add_argument("--tout", action="store_true", help="poser aussi les questions inactives (actif: false)")
     mt = sub.add_parser("media-test", help="tester la transcription et la vision sur une vidéo (sans indexer)")
     mt.add_argument("path", help="chemin Nextcloud de la vidéo ou de l'audio")
     mt.add_argument("--images", type=int, default=0, help="nombre maximal d'images décrites (défaut : réglage)")
@@ -531,6 +589,8 @@ def main(argv: list[str] | None = None) -> None:
               f"(modèle d'OCR : {svc.s.vlm_model or 'non configuré'}).")
     elif args.cmd == "banc-essai":
         sys.exit(cmd_banc(args.paths, args.fichiers, args.verite, not args.sans_relecture))
+    elif args.cmd == "qualite":
+        sys.exit(cmd_qualite(args.fichier, args.domaine, args.id, args.juge, args.tout))
     elif args.cmd == "media-test":
         sys.exit(cmd_media_test(args.path, args.images))
     elif args.cmd == "contradictions":

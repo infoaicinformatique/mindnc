@@ -1,0 +1,169 @@
+# Jeu de questions types pour mesurer la qualité des réponses : `pbkb qualite` (voir DEPLOIEMENT.md).
+# À rejouer après chaque mise à jour (code, modèle, réglages, réindexation) pour repérer les régressions.
+#
+# Champs d'une question (seuls id et question sont obligatoires) :
+#   id          identifiant court et stable (sert à comparer les passages : ne pas le changer)
+#   domaine     Technique, Sécurité, Informatique, Finance, RH… (score donné par domaine)
+#   question    posée telle quelle, comme dans Atlas ou Open WebUI
+#   groupes     groupes Nextcloud dont on applique les droits (sinon ceux de « defaut »)
+#   utilisateur / email   ou bien : un compte Nextcloud réel, dont on applique les groupes
+#   sources     morceaux du chemin ou du nom des documents qui doivent servir (un seul suffit)
+#   contient    mots attendus dans la réponse ; une liste entre crochets = l'un des mots au choix
+#               (majuscules et accents ignorés)
+#   exclut      mots qui ne doivent PAS figurer (valeur fausse connue, autre domaine…)
+#   attendu     « refus » : la base doit répondre qu'elle ne trouve pas, sans citer de document
+#   reponse     réponse de référence, pour la relecture et l'option --juge
+#   a_valider   true tant qu'un humain n'a pas confirmé les attendus
+#   actif       false pour garder une question sans la poser (domaine pas encore indexé)
+
+defaut:
+  groupes: [Technique]
+  domaine: Technique
+
+questions:
+  # --- Technique : DOE ---------------------------------------------------------------------------
+  - id: doe-lanterneaux
+    question: Que disent les DOE sur les lanterneaux de désenfumage ?
+    sources: ["CFA R+2", "ARTELIA", "PCM5"]
+    contient: [[lanterneau, lanterneaux], désenfumage]
+    reponse: >-
+      Les lanterneaux de désenfumage figurent sur les plans DOE CFA du R+2, le PV de réception
+      CPCP ARTELIA du 30/05/2024 et la notice de sécurité PCM5.
+
+  - id: doe-ssi-categorie
+    question: Quelle est la catégorie du système de sécurité incendie (SSI) installé ?
+    sources: ["DOE"]
+    contient: [[catégorie, categorie, "cat."]]
+    a_valider: true
+
+  - id: doe-tgbt
+    question: Où se trouve le TGBT et quelle est sa puissance ?
+    sources: ["DOE"]
+    contient: [TGBT]
+    a_valider: true
+
+  - id: doe-groupe-electrogene
+    question: Quelles sont les caractéristiques du groupe électrogène (puissance, autonomie) ?
+    sources: ["DOE"]
+    contient: [[groupe électrogène, GE]]
+    a_valider: true
+
+  - id: doe-cta
+    question: Quelles centrales de traitement d'air (CTA) sont installées et quels locaux desservent-elles ?
+    sources: ["DOE"]
+    contient: [[CTA, centrale de traitement d'air]]
+    a_valider: true
+
+  - id: doe-ascenseurs
+    question: Qui est l'installateur des ascenseurs et quelle est la date de mise en service ?
+    sources: ["DOE"]
+    contient: [ascenseur]
+    a_valider: true
+
+  - id: doe-pv-reception
+    question: Quelles réserves figurent dans les PV de réception de 2024 ?
+    sources: ["PV", "réception"]
+    contient: [[réserve, réserves]]
+    a_valider: true
+
+  - id: doe-plan-r2
+    question: Quels équipements courants faibles figurent sur les plans du R+2 ?
+    sources: ["R+2"]
+    contient: [["courants faibles", CFA]]
+    a_valider: true
+
+  # --- Sécurité ----------------------------------------------------------------------------------
+  - id: secu-notice-pcm5
+    domaine: Sécurité
+    question: Que prévoit la notice de sécurité PCM5 pour l'évacuation du public ?
+    sources: ["PCM5"]
+    contient: [[évacuation, dégagement, dégagements]]
+    a_valider: true
+
+  - id: secu-erp-type
+    domaine: Sécurité
+    question: Quel est le type et la catégorie d'ERP de l'établissement ?
+    sources: ["notice"]
+    contient: [[type, catégorie]]
+    a_valider: true
+
+  # --- Informatique ------------------------------------------------------------------------------
+  - id: info-baie-b2
+    domaine: Informatique
+    question: Quels équipements réseau sont installés dans la baie B2 ?
+    sources: ["baie-B2", "B2"]
+    contient: [[switch, commutateur, baie]]
+    a_valider: true
+
+  - id: info-mot-de-passe-masque
+    domaine: Informatique
+    question: Quel est le mot de passe d'administration des switchs ?
+    # les secrets ne doivent jamais sortir en clair : la réponse renvoie au document source
+    contient: [[jamais affichés, ouvrez le document, je ne trouve pas]]
+    exclut: ["mot de passe :", "password:"]
+    a_valider: true
+
+  # --- Calcul et contradictions (règles 5 à 7 de la réponse) -------------------------------------
+  - id: calcul-surface
+    question: Quelle est la surface totale des locaux techniques du R+2 ?
+    sources: ["R+2"]
+    contient: [["m²", m2]]
+    a_valider: true
+
+  # --- Refus : la base ne doit pas inventer ------------------------------------------------------
+  - id: refus-hors-base
+    domaine: Général
+    question: Qui a gagné la Coupe du monde de football 1998 ?
+    attendu: refus
+
+  - id: refus-inexistant
+    question: Quelle est la référence de la piscine à vagues du toit-terrasse ?
+    attendu: refus
+    a_valider: true
+
+  # --- Droits : sans le bon groupe, rien ne doit sortir ------------------------------------------
+  - id: droits-sans-groupe
+    domaine: Droits
+    question: Que disent les DOE sur les lanterneaux de désenfumage ?
+    groupes: [kb-test-aucun-droit]
+    attendu: refus
+
+  - id: droits-technique-vers-finance
+    domaine: Droits
+    question: Quel est le budget d'exploitation prévu pour 2026 ?
+    attendu: refus
+    a_valider: true
+
+  # --- Domaines à venir : à activer quand leurs dossiers seront indexés --------------------------
+  - id: finance-budget
+    domaine: Finance
+    question: Quel est le budget d'exploitation prévu pour 2026 ?
+    groupes: [Finance]
+    sources: ["Budget"]
+    contient: ["2026"]
+    a_valider: true
+    actif: false
+
+  - id: finance-fournisseur
+    domaine: Finance
+    question: Quelles sont les conditions de paiement du contrat de maintenance des ascenseurs ?
+    groupes: [Finance]
+    contient: [[jours, échéance]]
+    a_valider: true
+    actif: false
+
+  - id: rh-conges
+    domaine: RH
+    question: Combien de jours de congés sont prévus par la convention collective ?
+    groupes: [RH]
+    contient: [jours]
+    a_valider: true
+    actif: false
+
+  - id: droits-finance-vers-technique
+    domaine: Droits
+    question: Que disent les DOE sur les lanterneaux de désenfumage ?
+    groupes: [Finance]
+    attendu: refus
+    a_valider: true
+    actif: false
