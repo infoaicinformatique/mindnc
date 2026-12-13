@@ -51,6 +51,7 @@ class NextcloudClient:
         self._admin_auth = (admin_user, admin_pw)
         self._group_cache: dict[str, tuple[float, list[str]]] = {}
         self._email_cache: dict[str, tuple[float, str | None]] = {}
+        self._email_index_cache: tuple[float, dict[str, list[str]]] | None = None
 
     # ------------------------------------------------------------------ WebDAV
     def _dav_url(self, path: str) -> str:
@@ -160,10 +161,46 @@ class NextcloudClient:
         return f"{self.base}/f/{file_id}"
 
     # --------------------------------------------------------------------- OCS
+    def _ocs(self, path: str, **params):
+        r = self.http.get(f"{self.base}/ocs/v1.php/cloud/{path}", params={"format": "json", **params},
+                          headers={"OCS-APIRequest": "true", "Accept": "application/json"}, auth=self._admin_auth)
+        r.raise_for_status()
+        data = r.json()["ocs"]
+        if data["meta"].get("statuscode") not in (100, 200):
+            raise RuntimeError(f"OCS: {data['meta']}")
+        return data["data"] or {}
+
+    def _email_index(self, now: float, ttl: float, page: int = 500) -> dict[str, list[str]]:
+        """E-mail -> comptes, pour tous les comptes visibles par le compte admin/sous-admin
+        (/cloud/users/details, par pages). Mis en cache `ttl` secondes ; les groupes lus au passage
+        alimentent aussi le cache des groupes."""
+        if self._email_index_cache and now - self._email_index_cache[0] < ttl:
+            return self._email_index_cache[1]
+        index: dict[str, list[str]] = {}
+        offset = 0
+        while True:
+            users = self._ocs("users/details", search="", limit=page, offset=offset).get("users") or {}
+            items = users.items() if isinstance(users, dict) else []
+            for uid, d in items:
+                d = d or {}
+                mail = str(d.get("email") or "").strip().lower()
+                if mail:
+                    index.setdefault(mail, []).append(str(d.get("id") or uid))
+                self._group_cache[str(d.get("id") or uid)] = (now, list(d.get("groups") or []))
+            if len(users) < page:
+                break
+            offset += page
+        self._email_index_cache = (now, index)
+        return index
+
     def user_by_email(self, email: str, ttl: float = 300) -> str | None:
         """Identifiant du compte Nextcloud dont l'adresse e-mail est exactement `email` (sans tenir
         compte de la casse), ou None : aucun compte, ou plusieurs comptes avec cette adresse.
-        Mis en cache quelques minutes, réponses négatives comprises."""
+        Mis en cache quelques minutes, réponses négatives comprises.
+
+        La recherche Nextcloud (?search=) ne porte pas toujours sur l'e-mail (comptes LDAP : selon
+        les « attributs de recherche » ; sous-admin : noms affichés des membres de ses groupes).
+        Sans résultat, on parcourt donc la liste détaillée des comptes visibles."""
         key = email.strip().lower()
         if not key or "@" not in key:
             return None
@@ -171,23 +208,15 @@ class NextcloudClient:
         hit = self._email_cache.get(key)
         if hit and now - hit[0] < ttl:
             return hit[1]
-        h = {"OCS-APIRequest": "true", "Accept": "application/json"}
-        r = self.http.get(f"{self.base}/ocs/v1.php/cloud/users", params={"format": "json", "search": key,
-                          "limit": 10}, headers=h, auth=self._admin_auth)
-        r.raise_for_status()
-        data = r.json()["ocs"]
-        if data["meta"].get("statuscode") not in (100, 200):
-            raise RuntimeError(f"OCS: {data['meta']}")
         found = []
         # La recherche porte aussi sur le nom affiché : on vérifie l'adresse sur la fiche de chaque compte.
-        for uid in list((data["data"] or {}).get("users") or []):
-            u = self.http.get(f"{self.base}/ocs/v1.php/cloud/users/{quote(uid)}", params={"format": "json"},
-                              headers=h, auth=self._admin_auth)
-            u.raise_for_status()
-            d = u.json()["ocs"]
-            if d["meta"].get("statuscode") in (100, 200) and str((d["data"] or {}).get("email") or "").strip().lower() == key:
+        for uid in list(self._ocs("users", search=key, limit=10).get("users") or []):
+            d = self._ocs(f"users/{quote(uid)}")
+            if str(d.get("email") or "").strip().lower() == key:
                 found.append(uid)
-                self._group_cache[uid] = (now, list((d["data"] or {}).get("groups") or []))
+                self._group_cache[uid] = (now, list(d.get("groups") or []))
+        if not found:
+            found = self._email_index(now, ttl).get(key, [])
         uid = found[0] if len(found) == 1 else None
         self._email_cache[key] = (now, uid)
         return uid
