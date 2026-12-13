@@ -304,5 +304,6 @@ La base des valeurs (`data/app/facts.db`) se met à jour seule au premier démar
 | Le bot ne répond pas | `docker compose logs -f bot` (connexion Matrix, invitation refusée, clés) |
 | « Je n'arrive pas à déchiffrer » | Le bot a perdu ses clés : restaurer `data/app/matrix/`, ou fermer et rouvrir la conversation |
 | Réponses vides ou « aucun document » | `pbkb ask … --user` pour tester les droits ; vérifier `config/acl.yaml` et les groupes LDAP |
+| Un document existant n'est pas retrouvé (sigle, mot court) | La recherche combine le sens et les mots exacts (texte, nom du fichier et dossier). Ajouter le terme et ses équivalents dans `config/synonymes.yaml` (pris en compte à chaud) ; `PBKB_KEYWORD_SEARCH=false` revient à la seule recherche par le sens |
 | Indexation de nuit | `docker compose exec worker pbkb nuit` (bilan de la dernière nuit) ; détail : `docker compose logs worker` et `data/app/ingest_errors.txt` ; le résumé du matin est dans `data/app/resumes/` |
 | Conversion DWG en échec | `pbkb check`, ligne « Convertisseur DWG » ; solution de repli : ODA File Converter (voir `.env.example`) |

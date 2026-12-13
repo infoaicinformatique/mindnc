@@ -1,0 +1,41 @@
+# Synonymes pour la recherche par mots exacts (tous domaines).
+# Chaque ligne est un groupe de termes équivalents : si la question contient l'un d'eux, les autres
+# sont cherchés aussi (dans le texte des documents ET dans le nom du fichier ou du dossier).
+# Un terme de plusieurs mots ne trouve que les extraits qui contiennent tous ces mots.
+# Modifiable à chaud : pris en compte à la question suivante, sans redémarrage.
+# Évitez les mots ambigus seuls (« baie » = aussi baie vitrée, « lot » = aussi lot de stock).
+
+synonymes:
+  # --- Technique / informatique ---
+  - [rack, baie informatique, baie de brassage, baie réseau, armoire réseau, armoire de brassage, local informatique]
+  - [switch, switchs, commutateur, commutateurs]
+  - [onduleur, onduleurs, ups]
+  - [vdi, courant faible, courants faibles]
+  - [wifi, wi-fi, borne wifi, point d'accès]
+  - [gtc, gtb, supervision, desigo]
+  - [ssi, sécurité incendie]
+  - [cvc, chauffage ventilation climatisation]
+  - [cta, centrale de traitement d'air]
+
+  # --- Marchés et chantier ---
+  - [cctp, cahier des clauses techniques particulières]
+  - [ccap, cahier des clauses administratives particulières]
+  - [dce, dossier de consultation des entreprises]
+  - [doe, dossier des ouvrages exécutés]
+  - [dpgf, décomposition du prix global et forfaitaire]
+  - [pv de réception, procès-verbal de réception, procès verbal de réception]
+  - [opr, opérations préalables à la réception]
+
+  # --- Finance / administratif ---
+  - [facture, factures, avoir]
+  - [devis, proposition commerciale, offre de prix]
+  - [bon de commande, commande fournisseur]
+  - [tva, taxe sur la valeur ajoutée]
+  - [kbis, extrait kbis]
+  - [rib, relevé d'identité bancaire]
+
+  # --- Ressources humaines ---
+  - [dpae, déclaration préalable à l'embauche]
+  - [cdd, contrat à durée déterminée]
+  - [cdi, contrat à durée indéterminée]
+  - [mutuelle, complémentaire santé]

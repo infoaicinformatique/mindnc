@@ -180,7 +180,8 @@ def cmd_qualite(fichier: str, domaines: list[str], ids: list[str], juge: bool, t
             "juge": juge}
     print(f"{len(questions)} question(s) ; résultats dans {out}")
     results = ql.run(questions, groups_for, lambda text, groups: svc.ask(text, groups),
-                     lambda text, groups: retrieve(text, groups, svc.store, svc.embedder, svc.s.top_k),
+                     lambda text, groups: retrieve(text, groups, svc.store, svc.embedder, svc.s.top_k,
+                                                   svc.s.keyword_search, svc.s.synonyms_file),
                      chat=svc.llm.chat if juge else None)
     before = ql.previous(base)
     worse, better = ql.compare(results, before)

@@ -236,17 +236,17 @@ def build_mcp(services: Services | None = None) -> MCPServer:
 
     @mcp.tool()
     def search_documents(query: str, ctx: Context, limit: int = 8) -> list[dict]:
-        """Recherche sémantique dans la base de connaissances. Renvoie des extraits avec
+        """Recherche dans la base de connaissances (par le sens et par les mots exacts). Renvoie des extraits avec
         document, page, lien Nextcloud et score. Limité aux documents autorisés pour ce client.
         Pour citer un extrait, recopier tel quel son champ `citation` (lien Markdown cliquable).
         Les mots de passe, codes et clés sont masqués : consulter le document source."""
         from .claude import redact
 
         groups = svc.acl().effective(caller_groups(svc, ctx))
-        from .answer import query_vector
+        from .answer import retrieve
 
-        vec = query_vector(svc.embedder, query)
-        hits = svc.store.search(vec, groups, max(1, min(limit, svc.s.mcp_max_results)))
+        hits = retrieve(query, groups, svc.store, svc.embedder, max(1, min(limit, svc.s.mcp_max_results)),
+                        svc.s.keyword_search, svc.s.synonyms_file)
         return budget([
             {"document": h.name, "path": h.path, "page": h.page, "link": h.link,
              "citation": citation(h.name, h.label, h.link),
