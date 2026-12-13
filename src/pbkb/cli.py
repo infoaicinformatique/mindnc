@@ -469,6 +469,10 @@ def main(argv: list[str] | None = None) -> None:
     ot.add_argument("--price", action="append", default=[], help="libellé=entrée/sortie en $ par million de jetons")
     ot.add_argument("--reference-dir", default="", help="dossier de textes de référence <id>.txt (voir pages.txt)")
     ot.add_argument("--total-pages", type=int, default=3900, help="pages à OCR pour l'estimation du coût total")
+    sc = sub.add_parser("scans", help="compter les pages scannées en attente d'OCR, par dossier (sans rien indexer)")
+    sc.add_argument("--pages-par-heure", type=int, default=1500,
+                    help="débit d'OCR supposé pour l'estimation (à remplacer par celui mesuré avec ocr-test)")
+    sc.add_argument("--profondeur", type=int, default=2, help="niveaux de dossiers regroupés (défaut 2)")
     ro = sub.add_parser("relire-ocr", help="faire relire les pages scannées à la prochaine indexation "
                                            "(après un changement de modèle d'OCR)")
     ro.add_argument("--dossier", default="", help="limiter à ce dossier Nextcloud")
@@ -522,6 +526,13 @@ def main(argv: list[str] | None = None) -> None:
             print(f"Déposé dans {folder}/{name}.md")
     elif args.cmd == "ocr-test":
         sys.exit(cmd_ocr_test(args.paths, args.pages, args.model, args.price, args.reference_dir, args.total_pages))
+    elif args.cmd == "scans":
+        from .scans import describe as describe_scans
+
+        st = get_settings()
+        start, end = (dt.datetime.strptime(x, "%H:%M") for x in (st.night_start, st.night_end))
+        hours = ((end - start).total_seconds() / 3600) % 24 - 10 / 60  # arrêt 10 min avant la fin
+        print(describe_scans(State("data/state.json").files, args.pages_par_heure, hours, args.profondeur))
     elif args.cmd == "relire-ocr":
         from .ingest import mark_for_reocr
 

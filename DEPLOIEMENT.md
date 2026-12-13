@@ -128,6 +128,23 @@ Chaque note est un fichier Markdown, `PBKB_MEMORY_DIR/<prenom.nom>.md`, dans l'e
 
 Avec `PBKB_VLM_MODEL` renseigné et `PBKB_VLM_USES=ocr`, seule la lecture des pages scannées est activée. À l'indexation suivante, seuls les PDF qui ont des pages scannées sont retraités. Les autres sont simplement marqués comme vérifiés : un contrôle rapide du fichier, sans recalcul des passages. Comptez quelques secondes par page scannée.
 
+Marche à suivre recommandée, l'OCR passant par le modèle de nuit d'IA-Station (aucun coût en ligne, aucune page ne sort du réseau) :
+
+1. **Mesurer le volume**, sans rien télécharger : `docker compose run --rm --no-deps worker pbkb scans`. La commande lit `data/state.json` et donne le nombre de pages scannées non lues, par dossier, les PDF entièrement scannés (aujourd'hui introuvables) et une estimation du nombre de nuits (`--pages-par-heure`, 1 500 par défaut).
+2. **Vérifier que le modèle lit les scans**, de jour, sur 20 vraies pages : `pbkb ocr-test "/Infos technique/DOE" --pages 20 --model ias=<modèle>` (identifiant donné par `/v1/models`, voir « Modèle de réponse sur IA-Station »). Le rapport donne la vitesse réelle, à reporter dans `--pages-par-heure`.
+3. **Activer**, dans `.env` : l'OCR seul, avec la même adresse, la même clé et le même modèle que la réponse.
+
+   ```bash
+   PBKB_VLM_BASE_URL=<même valeur que PBKB_LLM_BASE_URL>
+   PBKB_VLM_API_KEY=<même valeur que PBKB_LLM_API_KEY>
+   PBKB_VLM_MODEL=<même valeur que PBKB_LLM_MODEL, s'il lit les images>
+   PBKB_VLM_USES=ocr
+   ```
+
+   `PBKB_VLM_USES=ocr` est important : la valeur par défaut (`ocr,plans,videos`) ferait aussi décrire tous les plans et toutes les vidéos, bien plus long. Puis `docker compose up -d worker`. La nuit suivante, seuls les PDF à pages scannées sont retraités ; le résumé du matin donne l'avancement et les nuits restantes. Le texte lu est gardé dans `data/ocr_cache` : une réindexation ne relit pas les scans.
+
+Si le modèle de nuit ne lit pas les images, servir un modèle de vision à part sur IA-Station (port 8001, par exemple Qwen3-VL) et le désigner dans `PBKB_VLM_MODEL`. Un OCR sur le processeur d'AIServer (Tesseract) n'est pas prévu : nettement moins bon sur les tableaux et les étiquettes des DOE, et plus lent sans GPU.
+
 Les plans AutoCAD que la conversion DXF ne permet pas de relire sont repris avec la conversion « minimale » de LibreDWG (`-m`), puis, en dernier recours, par lecture directe de leurs textes (`dwgread -O JSON`). Leurs sources sont alors signalées « textes du plan, lecture simplifiée ».
 
 Un plan qui reste illisible après ces trois essais est signalé une fois dans les erreurs, avec la version du DWG (`AC1032 AutoCAD 2018`…) et la cause de chaque essai, puis mis de côté. Il est retenté seulement s'il change dans Nextcloud ou si la version de LibreDWG change (image reconstruite). Les fichiers vides (0 octet) dans Nextcloud sont comptés à part (« fichiers vides ») et retentés seulement s'ils changent.
