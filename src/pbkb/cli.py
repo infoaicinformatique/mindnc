@@ -1,4 +1,4 @@
-"""Ligne de commande : pbkb serve | bot | ingest | night | ask | mcp-token | check | qualite…"""
+"""Ligne de commande : pbkb serve | bot | ingest | night | nuit | ask | mcp-token | check | retours | qualite…"""
 
 from __future__ import annotations
 
@@ -244,7 +244,8 @@ def cmd_media_test(path: str, max_frames: int) -> int:
     return 0 if pages else 1
 
 
-def cmd_ingest(deadline: float | None = None, morning_summary: bool = False) -> int:
+def ingest_once(deadline: float | None = None):
+    """Une indexation complète ; écrit la liste des erreurs et renvoie le Report."""
     svc = get_services()
     s = svc.s
     proc = build_processors(svc)
@@ -260,17 +261,12 @@ def cmd_ingest(deadline: float | None = None, morning_summary: bool = False) -> 
         logging.info("Liste des erreurs : %s", path)
     except Exception:
         logging.exception("Écriture de la liste des erreurs en échec")
-    if morning_summary and svc.facts is not None:
-        publish_summary(svc, rep.summary(), rep.resolved_contradictions)
+    return rep
+
+
+def cmd_ingest(deadline: float | None = None) -> int:
+    rep = ingest_once(deadline)
     return 1 if rep.errors else 0
-
-
-def _error_kind(err: str) -> str:
-    """Type d'une erreur « chemin: message », pour les regrouper (adresses et nombres retirés)."""
-    msg = err.split(": ", 1)[-1]
-    msg = re.sub(r"https?://\S+", "<url>", msg)
-    msg = re.sub(r"\s+for url\s+\S+", "", msg)
-    return re.sub(r"\s+", " ", msg).strip()[:90] or "erreur sans message"
 
 
 def write_error_report(data_dir, summary: str, errors: list[str], keep: int = 30,
@@ -280,8 +276,10 @@ def write_error_report(data_dir, summary: str, errors: list[str], keep: int = 30
     from collections import Counter
     from pathlib import Path
 
+    from .night_report import error_kind
+
     now = now or dt.datetime.now()
-    kinds = Counter(_error_kind(e) for e in errors)
+    kinds = Counter(error_kind(e) for e in errors)
     lines = [f"Indexation du {now:%d/%m/%Y à %H:%M}", summary, ""]
     if errors:
         lines.append(f"{len(errors)} fichier(s) en erreur, par type :")
@@ -301,21 +299,44 @@ def write_error_report(data_dir, summary: str, errors: list[str], keep: int = 30
     return latest
 
 
-def publish_summary(svc, ingest_summary: str, resolved: int) -> None:
-    """Écrit le résumé du matin (le bot Matrix le publie), et le dépose dans Nextcloud si configuré."""
+def publish_summary(svc, ingest_summary: str, resolved: int, night_block: str = "") -> None:
+    """Écrit le résumé du matin (le bot Matrix le publie dans PBKB_SUMMARY_ROOM), et le dépose dans
+    Nextcloud si configuré. Sans relevé des valeurs, il se limite au bilan de la nuit."""
     from .summary import build_summary, write_summary
 
     s = svc.s
     allowed = set(s._list(s.summary_groups)) or None
-    text = build_summary(svc.facts, ingest_summary, resolved, allowed)
+    text = build_summary(svc.facts, ingest_summary, resolved, allowed, night_block=night_block)
     path = write_summary(text, s.summary_dir)
-    svc.facts.mark_reported()
+    if svc.facts is not None:
+        svc.facts.mark_reported()
     logging.info("Résumé du matin écrit : %s", path)
     if s.summary_nextcloud_dir:
         try:
             svc.nc.upload(f"{s.summary_nextcloud_dir.rstrip('/')}/{path.name}", text.encode())
         except Exception:
             logging.exception("Dépôt du résumé dans Nextcloud en échec")
+
+
+def finish_night(svc, started: float, reports: list, failures: list[str], attempts: int,
+                 model_ready: bool, data_dir: str = "data", now=time.time) -> dict:
+    """Bilan de fin de nuit : écrit data/derniere_nuit.json, le journalise et publie le résumé du matin.
+    Appelé aussi quand toutes les tentatives ont échoué, pour que l'échec se voie dans le chat."""
+    from . import night_report
+
+    rep = reports[-1] if reports else None
+    night = night_report.build(started, now(), rep, attempts, failures, model_ready)
+    try:
+        night_report.write(night, data_dir)
+    except Exception:
+        logging.exception("Écriture du bilan de la nuit en échec")
+    logging.info("Bilan de la nuit : %s", night_report.short(night))
+    try:
+        publish_summary(svc, rep.summary() if rep else "aucune indexation aboutie",
+                        rep.resolved_contradictions if rep else 0, night_block=night_report.render(night))
+    except Exception:
+        logging.exception("Publication du résumé du matin en échec")
+    return night
 
 
 def run_night_slot(ingest, deadline: float, retry_s: float, now=time.time, sleep=time.sleep) -> bool:
@@ -376,15 +397,70 @@ def cmd_night() -> None:
         logging.info("Créneau de nuit ouvert jusqu'à %s", b.time())
         deadline = b.timestamp() - 600  # 10 min pour les contradictions et le résumé du matin
         svc = get_services()
+        started, ready = time.time(), True
         if svc.vlm is not None:
             probe = lambda: svc.vlm.chat([{"role": "user", "content": "Réponds juste : OK"}], max_tokens=5)  # noqa: E731
             ready_by = min(deadline, time.time() + max(1, s.night_ready_minutes) * 60)
-            if not wait_ready(probe, ready_by):
+            ready = wait_ready(probe, ready_by)
+            if not ready:
                 logging.error("Le modèle de nuit ne répond pas après %d min : indexation lancée quand même "
                               "(documents sans OCR ; les scans seront repris)", s.night_ready_minutes)
-        run_night_slot(lambda d: cmd_ingest(deadline=d, morning_summary=True),
-                       deadline, max(60, s.night_retry_minutes * 60))
+        reports, failures = [], []
+
+        def attempt(d: float) -> None:
+            try:
+                reports.append(ingest_once(deadline=d))
+            except Exception as e:
+                failures.append(f"{type(e).__name__}: {e}")
+                raise
+
+        run_night_slot(attempt, deadline, max(60, s.night_retry_minutes * 60))
+        finish_night(svc, started, reports, failures, len(reports) + len(failures), ready)
         time.sleep(max(60, (b - dt.datetime.now(tz)).total_seconds()))
+
+
+def cmd_retours(jours: int, fichier: str, modele: str | None, deposer: bool) -> int:
+    """Rapport des 👍/👎 d'Open WebUI sur les `jours` derniers jours."""
+    from .models import tls_verify
+    from .retours import build_report, fetch_export, load_export, select, write_report
+
+    s = get_settings()
+    tz = ZoneInfo(s.timezone)
+    fin = dt.datetime.now(tz)
+    debut = fin - dt.timedelta(days=jours)
+    if fichier:
+        export = load_export(fichier)
+    elif s.openwebui_url and s.openwebui_api_key:
+        export = fetch_export(s.openwebui_url, s.openwebui_api_key, debut, verify=tls_verify(s.models_ca_file))
+    else:
+        print("Indiquez --fichier (export d'Open WebUI) ou PBKB_OPENWEBUI_URL et PBKB_OPENWEBUI_API_KEY.")
+        return 2
+    retours = select(export, debut, s.feedback_model if modele is None else modele)
+    text = build_report(retours, debut, fin, tz)
+    path = write_report(text, s.feedback_dir, fin)
+    print(text)
+    print(f"Rapport écrit : {path}")
+    if deposer:
+        if not s.feedback_nextcloud_dir:
+            print("PBKB_FEEDBACK_NEXTCLOUD_DIR n'est pas réglé : rapport non déposé dans Nextcloud.")
+            return 2
+        get_services().nc.upload(f"{s.feedback_nextcloud_dir.rstrip('/')}/{path.name}", text.encode())
+        print(f"Déposé dans {s.feedback_nextcloud_dir.rstrip('/')}/{path.name}")
+    return 0
+
+
+def cmd_nuit(as_json: bool = False, data_dir: str = "data") -> int:
+    """Affiche le bilan de la dernière nuit (code 2 si elle a échoué, 1 si aucun bilan)."""
+    import json as _json
+
+    from . import night_report
+
+    night = night_report.read(data_dir)
+    if night is None:
+        print("Aucun bilan de nuit pour l'instant (data/derniere_nuit.json absent).")
+        return 1
+    print(_json.dumps(night, ensure_ascii=False, indent=1) if as_json else night_report.render(night))
+    return 2 if night["outcome"] == "echec" else 0
 
 
 def cmd_mcp_token(name: str, groups: list[str], memoire: str = "", delegue: bool = False) -> None:
@@ -496,6 +572,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("bot", help="bot Matrix Atlas (chat PBCAN)")
     sub.add_parser("ingest", help="indexation immédiate (sans limite horaire)")
     sub.add_parser("night", help="indexation automatique dans le créneau de nuit")
+    nu = sub.add_parser("nuit", help="bilan de la dernière nuit d'indexation (durée, fichiers, erreurs)")
+    nu.add_argument("--json", action="store_true", help="bilan brut (JSON)")
     a = sub.add_parser("ask", help="poser une question en ligne de commande")
     a.add_argument("question")
     a.add_argument("--user", required=True, help="identifiant Nextcloud dont on applique les droits")
@@ -519,6 +597,10 @@ def main(argv: list[str] | None = None) -> None:
     ot.add_argument("--price", action="append", default=[], help="libellé=entrée/sortie en $ par million de jetons")
     ot.add_argument("--reference-dir", default="", help="dossier de textes de référence <id>.txt (voir pages.txt)")
     ot.add_argument("--total-pages", type=int, default=3900, help="pages à OCR pour l'estimation du coût total")
+    sc = sub.add_parser("scans", help="compter les pages scannées en attente d'OCR, par dossier (sans rien indexer)")
+    sc.add_argument("--pages-par-heure", type=int, default=1500,
+                    help="débit d'OCR supposé pour l'estimation (à remplacer par celui mesuré avec ocr-test)")
+    sc.add_argument("--profondeur", type=int, default=2, help="niveaux de dossiers regroupés (défaut 2)")
     ro = sub.add_parser("relire-ocr", help="faire relire les pages scannées à la prochaine indexation "
                                            "(après un changement de modèle d'OCR)")
     ro.add_argument("--dossier", default="", help="limiter à ce dossier Nextcloud")
@@ -539,6 +621,11 @@ def main(argv: list[str] | None = None) -> None:
     mt = sub.add_parser("media-test", help="tester la transcription et la vision sur une vidéo (sans indexer)")
     mt.add_argument("path", help="chemin Nextcloud de la vidéo ou de l'audio")
     mt.add_argument("--images", type=int, default=0, help="nombre maximal d'images décrites (défaut : réglage)")
+    rt = sub.add_parser("retours", help="rapport des 👍/👎 des utilisateurs d'Open WebUI")
+    rt.add_argument("--jours", type=int, default=7, help="période couverte (défaut 7 jours)")
+    rt.add_argument("--fichier", default="", help="export JSON d'Open WebUI (sinon lu par l'API)")
+    rt.add_argument("--modele", default=None, help="filtre sur l'identifiant du modèle (défaut : réglage)")
+    rt.add_argument("--deposer", action="store_true", help="déposer aussi le rapport dans Nextcloud")
     args = p.parse_args(argv)
 
     if args.cmd == "serve":
@@ -555,6 +642,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(cmd_ingest())
     elif args.cmd == "night":
         cmd_night()
+    elif args.cmd == "nuit":
+        sys.exit(cmd_nuit(args.json))
     elif args.cmd == "ask":
         svc = get_services()
         print(svc.ask(args.question, svc.groups_for_user(args.user)).text)
@@ -580,6 +669,13 @@ def main(argv: list[str] | None = None) -> None:
             print(f"Déposé dans {folder}/{name}.md")
     elif args.cmd == "ocr-test":
         sys.exit(cmd_ocr_test(args.paths, args.pages, args.model, args.price, args.reference_dir, args.total_pages))
+    elif args.cmd == "scans":
+        from .scans import describe as describe_scans
+
+        st = get_settings()
+        start, end = (dt.datetime.strptime(x, "%H:%M") for x in (st.night_start, st.night_end))
+        hours = ((end - start).total_seconds() / 3600) % 24 - 10 / 60  # arrêt 10 min avant la fin
+        print(describe_scans(State("data/state.json").files, args.pages_par_heure, hours, args.profondeur))
     elif args.cmd == "relire-ocr":
         from .ingest import mark_for_reocr
 
@@ -593,6 +689,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(cmd_qualite(args.fichier, args.domaine, args.id, args.juge, args.tout))
     elif args.cmd == "media-test":
         sys.exit(cmd_media_test(args.path, args.images))
+    elif args.cmd == "retours":
+        sys.exit(cmd_retours(args.jours, args.fichier, args.modele, args.deposer))
     elif args.cmd == "contradictions":
         import json as _json
 

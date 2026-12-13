@@ -82,7 +82,7 @@ def test_mcp_requires_token_and_filters(svc):
                         assert "indisponible" in mem.content[0].text
                         return tools, res
         tools, res = asyncio.run(run())
-        assert tools == {"search_documents", "ask", "list_contradictions",
+        assert tools == {"search_documents", "ask", "list_contradictions", "etat_indexation",
                          "memoire_rappel", "memoire_retenir", "memoire_lire", "memoire_oublier"}
         text = json.dumps([c.model_dump() for c in res.content], ensure_ascii=False)
         assert "croisette.pdf" in text and "4242" not in text

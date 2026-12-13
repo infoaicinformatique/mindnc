@@ -7,7 +7,7 @@ import pytest
 
 from pbkb.ingest import Processors, State, mark_for_reocr, run_ingest
 from pbkb.ocr_cache import OcrCache
-from tests.conftest import FakeEmbedder, FakeNextcloud, make_pdf
+from conftest import FakeEmbedder, FakeNextcloud, make_pdf
 from pbkb.ocr_test import (SamplePage, critical_values, markdown_table, parse_models, parse_prices, run_models,
                            similarity, summarize)
 

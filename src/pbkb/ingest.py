@@ -117,8 +117,8 @@ class Report:
         kinds = ", ".join(f"{n} {KIND_LABEL[k]}" for k, n in sorted(self.by_kind.items()))
         s = (f"index reconstruit ({self.rebuilt}) ; " if self.rebuilt else "") + (f"{self.seen} fichiers vus, {self.indexed} indexés ({kinds or 'aucun'}), {self.unchanged} inchangés, "
              f"{self.acl_updated} droits mis à jour, {self.deleted} retirés, "
-             f"{self.skipped_pages} pages scannées non lues (OCR désactivé), "
-             f"{self.too_big} fichiers trop volumineux, {self.empty} fichiers vides, {len(self.errors)} erreurs")
+             + (f"{self.skipped_pages} pages scannées non lues (OCR désactivé), " if self.skipped_pages else "")
+             + f"{self.too_big} fichiers trop volumineux, {self.empty} fichiers vides, {len(self.errors)} erreurs")
         if self.unreadable:
             s += f" (dont {self.unreadable} plan(s) illisible(s), retenté(s) seulement s'ils changent)"
         if self.fact_status:
