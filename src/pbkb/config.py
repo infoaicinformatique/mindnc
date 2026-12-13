@@ -180,6 +180,10 @@ class Settings(BaseSettings):
     # par le sens, avec les synonymes de ce fichier (facultatif, modifiable à chaud).
     keyword_search: bool = True
     synonyms_file: str = "config/synonymes.yaml"
+    # Recherches complémentaires : le modèle reformule la question (synonymes, sous-sujets) et chaque
+    # reformulation est cherchée aussi ; les résultats sont fusionnés. 0 = une seule recherche.
+    reformulations: int = 3
+    multi_top_k: int = 12  # extraits gardés après fusion (au lieu de top_k)
     # En dessous de ce nombre de caractères, une page PDF est considérée comme scannée.
     min_native_chars: int = 40
     ocr_dpi: int = 300
