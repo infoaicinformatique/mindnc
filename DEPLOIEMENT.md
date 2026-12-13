@@ -204,6 +204,21 @@ Le rapport, dans `data/app/banc/<date>/rapport.md`, donne par fichier la durée,
 
 Le chiffre qui compte est la part des valeurs annoncées « exactes » ou « confirmées » qui sont justes : Atlas les présente sans réserve. Viser 100 % sur la dizaine de documents avant le chargement initial ; une valeur fausse annoncée fiable signale un modèle de vision à changer, ou un second modèle de vision (`PBKB_VLM2_MODEL`) à ajouter pour le vote.
 
+## Qualité des réponses : questions types
+
+`config/questions-qualite.yaml` contient une vingtaine de questions types, de plusieurs domaines, avec ce qu'on attend de chacune : les documents qui doivent servir de source, les mots qui doivent figurer dans la réponse (ou ne pas y figurer), ou un refus (question hors de la base, ou posée sans les droits). Après chaque mise à jour (code, modèle, réglages, réindexation), en journée, quand le modèle de réponse est en service :
+
+```bash
+cd /opt/docker/mindnc
+docker compose run --rm --no-deps api pbkb qualite
+docker compose run --rm --no-deps api pbkb qualite --domaine Technique --id doe-lanterneaux   # une partie seulement
+docker compose run --rm --no-deps api pbkb qualite --juge   # + comparaison à la réponse de référence par le modèle
+```
+
+Chaque question est posée exactement comme dans Atlas et Open WebUI : mêmes droits (les `groupes` de la question, ou ceux du compte Nextcloud `utilisateur` ou `email`), même recherche, même modèle. Le rapport, dans `data/app/qualite/<date>/rapport.md`, donne le score global, le score par domaine, l'état de chaque question (OK, PARTIEL, ÉCHEC, ERREUR) avec ses critères, et le détail des questions non réussies (réponse obtenue, sources citées, ce qui manque). Il signale surtout les **régressions** par rapport au passage précédent ; la commande se termine alors avec le code 2, utilisable dans un script.
+
+Pour un nouveau domaine (finance, RH…), passer ses questions à `actif: true` une fois ses dossiers indexés et ouverts dans `config/acl.yaml`, et garder les questions « Droits » qui vérifient qu'un groupe ne lit pas les documents d'un autre. Les questions marquées `a_valider: true` ont des attendus proposés, à confirmer ou corriger sur les documents.
+
 ## Vidéos et audios : son et image
 
 Chaque vidéo est traitée deux fois : le **son** est transcrit, et des **images** (une toutes les `PBKB_VIDEO_FRAME_EVERY` secondes, images identiques écartées, `PBKB_VIDEO_MAX_FRAMES` au plus) sont décrites par un modèle de vision. Les deux sont citées avec leur horodatage. Les fichiers audio n'ont que la transcription.
