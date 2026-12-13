@@ -177,3 +177,31 @@ def test_citations_cliquables():
     out = markdown_sources(txt)
     assert "[1] [croisette.pdf, p. 1 ✓](https://nc.test/f/42)" in out
     assert out.startswith("Réponse [1].") and out.endswith("[2] sans lien — ")
+
+
+def test_mcp_jeton_authentik_droits_de_la_personne(svc, monkeypatch):
+    import jwt
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    class FakeJWKS:
+        def __init__(self, url, **kw):
+            assert url == "http://auth.test/application/o/owui/jwks/"
+
+        def get_signing_key_from_jwt(self, token):
+            return key.public_key()
+
+    monkeypatch.setattr(jwt, "PyJWKClient", FakeJWKS)
+    svc.s.oidc_issuer, svc.s.oidc_audience = "http://auth.test/application/o/owui/", "owui"
+    svc.nc.emails = {"ada@pbcannes.org": "ada", "boss@pbcannes.org": "boss"}
+
+    def t(email):
+        return jwt.encode({"iss": svc.s.oidc_issuer, "aud": "owui", "exp": int(time.time()) + 300, "email": email},
+                          key, algorithm="RS256")
+    (ada,) = _delegated_calls(svc, t("ada@pbcannes.org"), [{svc.s.mcp_user_header: "boss@pbcannes.org"}])
+    assert "croisette.pdf" in ada and "alarme.pdf" not in ada   # e-mail du jeton, pas de l'en-tête
+    (boss,) = _delegated_calls(svc, t("boss@pbcannes.org"), [{}])
+    assert "alarme.pdf" in boss
+    (hermes,) = _delegated_calls(svc, svc.hermes_token, [{}])  # jetons YAML toujours acceptés
+    assert "croisette.pdf" in hermes

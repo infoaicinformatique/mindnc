@@ -12,6 +12,11 @@ Les jetons sont décrits dans config/mcp_tokens.yaml (seule leur empreinte SHA-2
         sha256: "<empreinte>"
         delegue: true              # droits de la personne qui pose la question, pas du jeton
 
+Jeton Authentik (OIDC) : si PBKB_OIDC_ISSUER est réglé, le serveur accepte aussi les jetons d'accès
+émis par ce fournisseur (Open WebUI connecté par Authentik, authentification « OAuth » de l'outil).
+Le jeton est vérifié (signature par les clés publiques du fournisseur, émetteur, audience, expiration)
+et les droits sont ceux du compte Nextcloud qui a l'e-mail du jeton. Aucun secret partagé.
+
 Jeton « délégué » (`delegue: true`) : le client est un service partagé (Open WebUI) qui indique, à
 chaque appel, l'e-mail de la personne connectée dans l'en-tête PBKB_MCP_USER_HEADER
 (X-OpenWebUI-User-Email par défaut). Les documents visibles sont alors ceux des groupes Nextcloud du
@@ -48,6 +53,58 @@ def new_token() -> tuple[str, str]:
     return tok, hashlib.sha256(tok.encode()).hexdigest()
 
 
+class OidcTokenVerifier:
+    """Jetons d'accès JWT d'un fournisseur OpenID Connect (Authentik). Clés publiques lues sur le
+    point JWKS du fournisseur (mises en cache). Renvoie None pour tout jeton invalide ou incomplet."""
+
+    ALGORITHMS = ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256"]
+
+    def __init__(self, issuer: str, audience: str, jwks_url: str = "", email_claim: str = "email",
+                 key_for=None):
+        import jwt
+
+        self.issuer, self.audience, self.email_claim = issuer, audience, email_claim
+        self.jwks_url = jwks_url or issuer.rstrip("/") + "/jwks/"
+        # key_for(token) -> clé publique ; remplaçable pour les tests
+        self._key_for = key_for or jwt.PyJWKClient(self.jwks_url, cache_keys=True, lifespan=300).get_signing_key_from_jwt
+
+    def verify(self, token: str) -> AccessToken | None:
+        import jwt
+
+        if token.count(".") != 2:
+            return None
+        try:
+            key = self._key_for(token)
+            key = getattr(key, "key", key)
+            c = jwt.decode(token, key, algorithms=self.ALGORITHMS, audience=self.audience, issuer=self.issuer,
+                           options={"require": ["exp", "iss", "aud"]})
+        except Exception as e:
+            log.warning("jeton OIDC refusé : %s", e)
+            return None
+        email = str(c.get(self.email_claim) or "").strip()
+        if "@" not in email:
+            log.warning("jeton OIDC sans e-mail (%s) : refusé", self.email_claim)
+            return None
+        return AccessToken(token=token, client_id=f"oidc:{c.get('azp') or self.audience}", scopes=["kb"],
+                           expires_at=int(c["exp"]),
+                           claims={"groups": [], "delegue": False, "memoire": "", "oidc_email": email})
+
+
+class TokenVerifier:
+    """Jetons du fichier YAML d'abord, puis jetons Authentik si un fournisseur est configuré."""
+
+    def __init__(self, yaml_verifier: "YamlTokenVerifier", oidc: OidcTokenVerifier | None = None):
+        self.yaml, self.oidc = yaml_verifier, oidc
+
+    async def verify_token(self, token: str) -> AccessToken | None:
+        at = await self.yaml.verify_token(token)
+        if at is None and self.oidc is not None:
+            import anyio
+
+            at = await anyio.to_thread.run_sync(self.oidc.verify, token)  # lecture JWKS : réseau
+        return at
+
+
 class YamlTokenVerifier:
     def __init__(self, path: str | Path):
         self.path = Path(path)
@@ -80,27 +137,30 @@ def _header(ctx: Context | None, name: str) -> str:
 
 
 def caller_groups(svc: Services, ctx: Context | None = None) -> list[str]:
-    """Groupes du client : ceux du jeton, ou, pour un jeton délégué, ceux du compte Nextcloud de la
-    personne indiquée dans l'en-tête. En cas de doute (en-tête absent, compte introuvable ou
-    ambigu, Nextcloud injoignable) : aucun groupe, donc aucun document."""
+    """Groupes du client : ceux du jeton ; pour un jeton Authentik, ceux du compte Nextcloud qui a
+    l'e-mail du jeton ; pour un jeton délégué, ceux du compte Nextcloud de la personne indiquée dans
+    l'en-tête. En cas de doute (e-mail absent, compte introuvable ou ambigu, Nextcloud injoignable) :
+    aucun groupe, donc aucun document."""
     at = get_access_token()
     if at is None:
         return []
     claims = at.claims or {}
-    if not claims.get("delegue"):
+    email = str(claims.get("oidc_email") or "")
+    if not email and not claims.get("delegue"):
         return list(claims.get("groups", []))
-    email = _header(ctx, svc.s.mcp_user_header)
+    if not email:
+        email = _header(ctx, svc.s.mcp_user_header)
     if not email:
         log.warning("jeton délégué %s sans en-tête %s : aucun document visible", at.client_id, svc.s.mcp_user_header)
         return []
     try:
         uid = svc.nc.user_by_email(email)
         if uid is None:
-            log.warning("jeton délégué %s : aucun compte Nextcloud unique pour %s", at.client_id, email)
+            log.warning("%s : aucun compte Nextcloud unique pour %s", at.client_id, email)
             return []
         return list(svc.nc.user_groups(uid))
     except Exception as e:  # Nextcloud injoignable : refuser plutôt qu'ouvrir
-        log.warning("jeton délégué %s : groupes de %s introuvables (%s)", at.client_id, email, e)
+        log.warning("%s : groupes de %s introuvables (%s)", at.client_id, email, e)
         return []
 
 
@@ -166,7 +226,10 @@ def build_mcp(services: Services | None = None) -> MCPServer:
             "recopiant tel quel le lien Markdown fourni (champ citation, ou liste Sources de ask) : "
             "c'est un lien cliquable vers le document dans Nextcloud. Ne le raccourcis pas."
         ),
-        token_verifier=YamlTokenVerifier(svc.s.mcp_tokens_file),
+        token_verifier=TokenVerifier(
+            YamlTokenVerifier(svc.s.mcp_tokens_file),
+            OidcTokenVerifier(svc.s.oidc_issuer, svc.s.oidc_audience, svc.s.oidc_jwks_url, svc.s.oidc_email_claim)
+            if svc.s.oidc_issuer and svc.s.oidc_audience else None),
         auth=AuthSettings(issuer_url=base, resource_server_url=f"{base}/mcp", required_scopes=["kb"],
                           validate_token_resource=False),  # jetons opaques, sans audience
     )
