@@ -275,6 +275,18 @@ def build_mcp(services: Services | None = None) -> MCPServer:
                 for c in visible if c is not None]
 
     @mcp.tool()
+    def etat_indexation(ctx: Context) -> str:
+        """État de la base : documents interrogeables par ce client, indexation en cours, et bilan
+        de la dernière nuit d'indexation (durée, fichiers vus / indexés / inchangés, erreurs par type,
+        sans nom de fichier)."""
+        from . import night_report
+        from .index_status import describe
+
+        text = describe(svc.acl().effective(caller_groups(svc, ctx)), "data")
+        night = night_report.read("data")
+        return text + ("\n\n" + night_report.render(night) if night else "\n\nAucun bilan de nuit pour l'instant.")
+
+    @mcp.tool()
     def memoire_rappel(question: str) -> str:
         """Ce que l'on sait de la personne liée à ce jeton, utile pour cette question (préférences,
         périmètre, équipements suivis). Ce n'est pas une source documentaire : ne pas le citer."""

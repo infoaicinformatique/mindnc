@@ -162,7 +162,14 @@ La nuit, les deux RTX 5090 d'IA-Station sont entièrement réservées à l'index
 3. **Débit** : `PBKB_GPU_WORKERS` (16 par défaut) fixe le nombre de requêtes envoyées en même temps au modèle de vision. Côté IA-Station, `ia-nuit configurer --sequences` (64 par défaut) doit être au moins aussi grand. Si les cartes ne sont pas pleines la nuit (`nvidia-smi`, ou Grafana sur IA-Station), augmentez `PBKB_GPU_WORKERS`. Si des requêtes échouent par manque de mémoire, diminuez-le.
 4. **Après le chargement initial** (deux à trois semaines), seuls les documents nouveaux ou modifiés sont traités : raccourcissez le créneau des deux côtés, par exemple `ia-nuit configurer --fin 03:00` et `PBKB_NIGHT_END=03:00`.
 
-Le résumé du matin indique ce qui a été indexé et, si la nuit n'a pas suffi, les fichiers restants et une estimation du nombre de nuits.
+Le résumé du matin s'ouvre sur le **bilan de la nuit** : issue (terminée, arrêtée à l'heure de fin, en échec), durée, nombre de tentatives, fichiers vus, indexés et inchangés, erreurs regroupées par type et, si la nuit n'a pas suffi, les fichiers restants et une estimation du nombre de nuits. Il est publié par le bot dans `PBKB_SUMMARY_ROOM` même si le relevé des valeurs est désactivé, et même quand toutes les tentatives ont échoué. Le bilan ne contient aucun nom de fichier.
+
+Pour le consulter sans parcourir les journaux :
+
+- sur le serveur : `docker compose exec worker pbkb nuit` (ajoutez `--json` pour le bilan brut ; code de sortie 2 si la nuit a échoué) ;
+- le fichier `data/app/derniere_nuit.json` (et l'historique des 30 dernières nuits dans `data/app/journal/nuit-*.json`) ;
+- dans le chat, « état de l'index » se termine par une ligne sur la dernière nuit ;
+- par le serveur MCP, l'outil `etat_indexation`.
 
 ## Banc d'essai de fiabilité sur de vrais plans
 
@@ -265,5 +272,5 @@ La base des valeurs (`data/app/facts.db`) se met à jour seule au premier démar
 | Le bot ne répond pas | `docker compose logs -f bot` (connexion Matrix, invitation refusée, clés) |
 | « Je n'arrive pas à déchiffrer » | Le bot a perdu ses clés : restaurer `data/app/matrix/`, ou fermer et rouvrir la conversation |
 | Réponses vides ou « aucun document » | `pbkb ask … --user` pour tester les droits ; vérifier `config/acl.yaml` et les groupes LDAP |
-| Indexation de nuit | `docker compose logs worker` ; le résumé du matin est dans `data/app/resumes/` |
+| Indexation de nuit | `docker compose exec worker pbkb nuit` (bilan de la dernière nuit) ; détail : `docker compose logs worker` et `data/app/ingest_errors.txt` ; le résumé du matin est dans `data/app/resumes/` |
 | Conversion DWG en échec | `pbkb check`, ligne « Convertisseur DWG » ; solution de repli : ODA File Converter (voir `.env.example`) |
