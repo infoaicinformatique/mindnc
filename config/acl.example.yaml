@@ -1,17 +1,59 @@
 # Droits de lecture de la base de connaissances (copier en config/acl.yaml).
-# Les groupes sont les groupes Nextcloud, donc les groupes LDAP synchronisés.
-# La règle dont le chemin est le plus long l'emporte ; elle REMPLACE celle du dossier parent.
-# Sans règle correspondante : refusé à tous (sauf admin_groups). Modifiable à chaud ;
-# l'index est mis à jour à la prochaine indexation de nuit (ou `pbkb ingest`).
+#
+# Un DOMAINE = un sous-dossier de « /Base de connaissances » (dossier indexé, PBKB_NEXTCLOUD_ROOTS)
+# + une règle ci-dessous + un ou plusieurs groupes Nextcloud (donc LDAP) autorisés.
+# Ajouter un domaine : voir deploy/nouveau-domaine.md.
+#
+# Règles :
+# - les groupes sont les identifiants des groupes Nextcloud (ceux de `pbkb droits --user …`) ;
+# - la règle dont le chemin est le plus long l'emporte ; elle REMPLACE celle du dossier parent
+#   (un sous-dossier peut donc être plus fermé, ou plus ouvert, que son domaine) ;
+# - aucune règle sur la racine : un dossier déposé sans règle n'est lisible par personne
+#   (sauf admin_groups) au lieu d'être ouvert à tous. `pbkb droits` le signale ;
+# - modifiable à chaud ; l'index est mis à jour à la prochaine indexation de nuit (ou `pbkb ingest`) ;
+# - les mêmes droits valent partout : Atlas (Matrix), Open WebUI (Authentik), Hermes, jetons délégués.
 
 admin_groups: [admin, aic-informatique]   # voient tout
 
-default: []
+default: []   # sans règle : personne
 
 rules:
-  - path: "/Base de connaissances"
-    groups: [kb-tous]
-  - path: "/Base de connaissances/Technique"
-    groups: [kb-technique]
-  - path: "/Base de connaissances/Sécurité"     # plans de sécurité : pas pour le personnel de salle
-    groups: [kb-securite]
+  # --- Commun : tout le personnel ----------------------------------------------------------
+  - path: "/Base de connaissances/Commun"           # procédures générales, annuaire, plans d'accès
+    groups: [NextcloudUsers]
+
+  # --- Technique ---------------------------------------------------------------------------
+  - path: "/Base de connaissances/Technique"        # DOE, plans, fiches équipements
+    groups: [Technique]
+  - path: "/Base de connaissances/_Cerveau"         # fiches validées (PBKB_FICHE_DIRS)
+    groups: [Technique]
+
+  # --- Sécurité (plans de sécurité : pas pour le personnel de salle) ------------------------
+  - path: "/Base de connaissances/Sécurité"
+    groups: [Securite]
+
+  # --- Finance -----------------------------------------------------------------------------
+  - path: "/Base de connaissances/Finance"
+    groups: [Finance, Direction]
+  - path: "/Base de connaissances/Finance/Notes de frais"   # sous-dossier ouvert à tous
+    groups: [NextcloudUsers]
+
+  # --- Ressources humaines -----------------------------------------------------------------
+  - path: "/Base de connaissances/RH"               # conventions, accords, procédures RH
+    groups: [RH, Direction]
+  - path: "/Base de connaissances/RH/Livret d'accueil"      # sous-dossier ouvert à tous
+    groups: [NextcloudUsers]
+  - path: "/Base de connaissances/RH/Confidentiel"          # sous-dossier plus fermé
+    groups: [RH-Direction]
+
+  # --- Direction ---------------------------------------------------------------------------
+  - path: "/Base de connaissances/Direction"
+    groups: [Direction]
+
+  # --- Exploitation (jeux, restauration, hôtel…) : un domaine par service -------------------
+  - path: "/Base de connaissances/Jeux"
+    groups: [Jeux, Direction]
+  - path: "/Base de connaissances/Restauration"
+    groups: [Restauration, Direction]
+  - path: "/Base de connaissances/Commercial"
+    groups: [Commercial, Direction]

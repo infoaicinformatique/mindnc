@@ -9,7 +9,7 @@ L'installation se fait en deux temps. D'abord, ce qui se prépare **hors de la V
 - [ ] Créer le compte de service **`svc-hermes`** (local ou LDAP). Partager avec lui `/Base de connaissances` **en lecture seule**, sauf `_Cerveau/_Résumés` et `_Cerveau/_Brouillons`, à partager en écriture si le résumé et les brouillons doivent y être déposés.
 - [ ] Créer pour `svc-hermes` un **mot de passe d'application** : Paramètres → Sécurité → Appareils et sessions.
 - [ ] Prévoir un compte **admin ou sous-admin** (avec son mot de passe d'application) pour lire les groupes LDAP des utilisateurs. Sinon, donner ce droit à `svc-hermes`.
-- [ ] Choisir les **groupes LDAP** par dossier, pour `config/acl.yaml`.
+- [ ] Choisir les **groupes LDAP** par dossier (un dossier par domaine : technique, finance, RH…), pour `config/acl.yaml`. Voir `deploy/nouveau-domaine.md`.
 
 ### Synapse (matrix.pbcannes.org)
 - [x] Domaine des comptes du chat : `@prenom:matrix.pbcannes.org` (vérifié sur le serveur, `server_name` de Synapse). C'est le domaine de `PBKB_MATRIX_USER_ID` et de `PBKB_SUMMARY_ROOM`.
@@ -68,6 +68,10 @@ Le script :
 2. **Test des droits**, avec deux comptes différents, par exemple un technicien et un serveur :
    ```bash
    docker compose run --rm api pbkb ask "Hauteur sous plafond du salon Croisette ?" --user jdupont
+   ```
+   Puis, pour tous les domaines d'un coup, un compte de test par profil (`config/profils.example.yaml`, voir `deploy/nouveau-domaine.md`) :
+   ```bash
+   docker compose exec api pbkb droits --profils config/profils.yaml
    ```
 3. **Test dans le chat** : écrire en privé à `@atlas:matrix.pbcannes.org`.
 4. **Hermes Agent**, optionnel : créer un jeton, puis compléter `~/.hermes/config.yaml` avec `deploy/hermes-config.yaml`.
