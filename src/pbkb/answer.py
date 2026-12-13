@@ -37,7 +37,7 @@ resultat = nom_valeur * autre_valeur
 ```
 (une valeur relevée par ligne avec sa source en commentaire, puis les calculs ; points décimaux ; noms sans espaces). L'outil l'exécutera et affichera le résultat.
 8. Les cotes issues d'un plan AutoCAD sont exactes ; les descriptions visuelles et les transcriptions peuvent contenir des erreurs : signale-le si ta réponse en dépend.
-9. Réponds en français, de façon brève et précise."""
+9. Réponds en français, de façon brève et précise. N'écris jamais de caractères chinois, japonais ou coréens : recopie les noms propres (entreprises, références) exactement comme dans les extraits."""
 
 LOCAL_ESCALATION = (f"\n10. Si la question demande une analyse, une comparaison ou un raisonnement que tu ne peux pas "
                     f"mener de façon fiable à partir de ces extraits, réponds uniquement : {ESCALATE_TOKEN}")
@@ -141,8 +141,68 @@ def mask_secrets(hits: list[Hit]) -> tuple[list[Hit], int]:
     return out, n
 
 
+# Idéogrammes et syllabaires CJK : les modèles Qwen en glissent parfois un au milieu d'un mot français
+# (ex. « 蒙élec » pour « Montelec »). Les documents du Palm Beach n'en contiennent pas.
+_CJK = re.compile(r"[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]+")
+
+
+def strip_cjk(text: str) -> str:
+    """Retire les caractères chinois, japonais ou coréens parasites d'une réponse en français."""
+    if not _CJK.search(text):
+        return text
+    log.warning("caractères CJK retirés de la réponse : %s", "".join(_CJK.findall(text))[:40])
+    return _CJK.sub("", text)
+
+
+REFORMULATE = """Tu prépares des recherches dans une base documentaire d'entreprise (plans, DOE, notices, \
+contrats, factures, procédures…). Pour la question ci-dessous, écris {n} requêtes de recherche différentes, \
+en français, une par ligne, sans numéro ni commentaire. Varie le vocabulaire : synonymes et termes de métier \
+(ex. « rack » → « baie de brassage », « VDI »), sigles et leur forme développée, et les sous-sujets utiles \
+pour répondre (localisation, équipements, alimentation, références, documents types).
+
+Question : {question}"""
+
+
+def reformulate(question: str, llm, n: int) -> list[str]:
+    """Reformulations de la question pour des recherches complémentaires ([] en cas d'échec)."""
+    if n <= 0:
+        return []
+    try:
+        text = llm.chat([{"role": "user", "content": REFORMULATE.format(n=n, question=question)}],
+                        temperature=0.3, max_tokens=400)
+    except Exception:
+        log.warning("reformulation de la question impossible : recherche simple", exc_info=True)
+        return []
+    text = strip_cjk(re.sub(r"<think>.*?</think>", "", text or "", flags=re.S))
+    out: list[str] = []
+    for line in text.splitlines():
+        q = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip().strip('"«» ')
+        if 3 <= len(q) <= 200 and q.lower() != question.lower().strip() and q not in out:
+            out.append(q)
+    return out[:n]
+
+
+def retrieve_multi(question: str, groups: list[str], store: Store, embedder: OpenAICompat, k: int,
+                   keywords: bool = True, synonyms_file: str = "config/synonymes.yaml", llm=None,
+                   reformulations: int = 0, multi_k: int = 0) -> list[Hit]:
+    """Plusieurs recherches (la question, puis ses reformulations) fusionnées par rang : un sujet
+    dispersé dans plusieurs documents (baie, alimentation, câblage…) est mieux couvert qu'avec une seule.
+    Les fiches validées restent en tête."""
+    base = retrieve(question, groups, store, embedder, k, keywords, synonyms_file)
+    queries = reformulate(question, llm, reformulations) if llm is not None else []
+    if not queries:
+        return base
+    log.info("recherches complémentaires : %s", " | ".join(queries))
+    lists = [base] + [retrieve(q, groups, store, embedder, k, keywords, synonyms_file) for q in queries]
+    fiches = [h for h in base if h.kind == "fiche"]
+    seen = {(h.file_id, h.page, h.text) for h in fiches}
+    total = max(k, multi_k or k)
+    rest = [h for h in fuse(*lists, k=total + len(fiches)) if (h.file_id, h.page, h.text) not in seen]
+    return fiches + rest[:total]
+
+
 def _finish(text: str, hits: list[Hit], engine: str, notes: list[str], masked: bool = False) -> Answer:
-    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    text = strip_cjk(re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip())
     text, n_out = redact(text)  # filet de sécurité : rien ne sort en clair, même recopié par le modèle
     if (masked or n_out) and SECRETS_NOTE not in notes:
         notes = notes + [SECRETS_NOTE]
@@ -201,11 +261,12 @@ def _answer(question: str, groups: list[str], store: Store, embedder: OpenAIComp
            k: int = 8, facts: FactStore | None = None, claude: ClaudeOptions | None = None,
            uid: str | None = None, notify: Callable[[str], None] | None = None,
            user_context: str = "", mask: bool = True, keywords: bool = True,
-           synonyms_file: str = "config/synonymes.yaml") -> Answer:
+           synonyms_file: str = "config/synonymes.yaml", reformulations: int = 0, multi_k: int = 0) -> Answer:
     if not groups:
         return Answer("Vous n'avez accès à aucun document de la base de connaissances. "
                       "Contactez AIC Informatique pour obtenir les droits.", [])
-    hits = retrieve(question, groups, store, embedder, k, keywords, synonyms_file)
+    hits = retrieve_multi(question, groups, store, embedder, k, keywords, synonyms_file, llm,
+                          reformulations, multi_k)
     if not hits:
         if getattr(groups, "members", None):  # salon : la réponse est lue par tous ses membres
             return Answer("Je ne trouve pas cette information dans les documents que tous les membres de ce "

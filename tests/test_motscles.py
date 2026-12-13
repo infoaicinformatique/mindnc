@@ -75,3 +75,42 @@ def test_retrieve_brings_exact_match_back(store, tmp_path):
 def test_fuse_rewards_hits_in_both_lists():
     h = lambda fid: Hit(0, fid, "", "", 1, "", "", file_id=fid)  # noqa: E731
     assert [x.file_id for x in fuse([h("a"), h("b")], [h("b"), h("c")], k=3)][0] == "b"
+
+
+class _ReformLLM:
+    def __init__(self, reply):
+        self.reply, self.calls = reply, []
+
+    def chat(self, messages, **kw):
+        self.calls.append(messages)
+        if isinstance(self.reply, Exception):
+            raise self.reply
+        return self.reply
+
+
+def test_reformulate_parses_lines_and_survives_errors():
+    from pbkb.answer import reformulate
+    llm = _ReformLLM("1. baie de brassage VDI\n- alimentation onduleur baie\n\nrack informatique\nlocal informatique")
+    assert reformulate("rack informatique", llm, 3) == ["baie de brassage VDI", "alimentation onduleur baie",
+                                                       "local informatique"]
+    assert reformulate("x", _ReformLLM(RuntimeError("down")), 3) == []
+    assert reformulate("x", llm, 0) == [] and len(llm.calls) == 1
+
+
+def test_retrieve_multi_finds_what_a_single_search_misses(store):
+    from pbkb.answer import retrieve_multi
+    docs = [(f"f{i}", f"/kb/Service technique {i}.docx", f"Informatique de caisse, intervention {i}.", ["g"])
+            for i in range(60)]
+    docs.append(("asi", "/kb/Lot 19/Onduleur 60 kVA.pdf", "Onduleur 60 kVA armoire SAFEPOWER rackable.", ["g"]))
+    emb = _index(store, docs)
+    single = retrieve_multi("rack informatique", ["g"], store, emb, 4, keywords=False)
+    assert "asi" not in [h.file_id for h in single]
+    hits = retrieve_multi("rack informatique", ["g"], store, emb, 4, keywords=False,
+                          llm=_ReformLLM("onduleur alimentation baie"), reformulations=2, multi_k=6)
+    assert "asi" in [h.file_id for h in hits] and len(hits) <= 6
+
+
+def test_cjk_characters_are_removed():
+    from pbkb.answer import strip_cjk
+    assert strip_cjk("les plans 蒙élec confirment") == "les plans élec confirment"
+    assert strip_cjk("Baie VDI 800 x 600 [1]") == "Baie VDI 800 x 600 [1]"
