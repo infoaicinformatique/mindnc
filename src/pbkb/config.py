@@ -187,6 +187,10 @@ class Settings(BaseSettings):
     # Taille totale (caractères) des extraits renvoyés par l'outil MCP search_documents. Les clients
     # (Open WebUI, Hermes) empilent les résultats de plusieurs appels dans le prompt : au-delà, le modèle
     # local (32k jetons) refuse la requête. ~16 000 caractères ≈ 5 000 jetons par appel.
+    # En-tête portant l'e-mail de la personne pour les jetons « délégués » (delegue: true dans
+    # mcp_tokens.yaml) : Open WebUI l'envoie avec ENABLE_FORWARD_USER_INFO_HEADERS=true. Les droits
+    # sont alors ceux de son compte Nextcloud, comme dans Atlas, et non ceux du jeton.
+    mcp_user_header: str = "X-OpenWebUI-User-Email"
     mcp_max_chars: int = 16000
     mcp_max_results: int = 12
 

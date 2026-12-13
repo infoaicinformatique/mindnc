@@ -158,6 +158,19 @@ Placez le jeton dans `~/.hermes/.env` sous le nom `PBKB_MCP_TOKEN`, puis ajoutez
 Hermes dispose alors des outils `mcp_palmbeach_kb_search_documents` et `mcp_palmbeach_kb_ask`.
 Pour le reverse proxy du MCP, voir `deploy/nginx-kb.conf` (réseau interne uniquement).
 
+### 7. Open WebUI (MCP, droits par personne)
+Open WebUI est partagé par plusieurs personnes : son jeton est **délégué**. À chaque appel, Open WebUI indique l'e-mail de la personne connectée, et le serveur applique les groupes Nextcloud du compte qui a cette adresse, comme Atlas dans le chat. Un nouveau domaine (finance…) s'ouvre donc par une simple règle dans `config/acl.yaml`, pour tous les clients à la fois.
+```bash
+docker compose run --rm api pbkb mcp-token --name openwebui --delegue
+```
+Ajoutez l'entrée affichée dans `config/mcp_tokens.yaml`. Côté Open WebUI :
+- variable d'environnement `ENABLE_FORWARD_USER_INFO_HEADERS=true` (envoie `X-OpenWebUI-User-Email`), puis redémarrage ;
+- inscription libre fermée (`ENABLE_SIGNUP=false`), et adresses des comptes identiques à celles de Nextcloud ;
+- Administration › Réglages › Intégrations : type « MCP (Streamable HTTP) », URL `http://kb.pbcannes.org/mcp/` (avec le `/` final), authentification Bearer avec le jeton ;
+- modèle : outil coché, « Function Calling » sur Native.
+
+Sans en-tête, ou si aucun compte Nextcloud (ou plusieurs) n'a cette adresse, rien n'est visible. Le serveur fait confiance à l'en-tête parce que seul Open WebUI détient le jeton : ne le copiez nulle part ailleurs.
+
 ## Développement
 ```bash
 python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"

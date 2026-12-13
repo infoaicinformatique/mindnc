@@ -111,3 +111,57 @@ def test_mcp_autres_adresses(svc):
     svc.s.mcp_allowed_hosts = "192.168.4.20:*"
     with TestClient(create_app(svc)) as c:
         assert c.post("/mcp/", json=init, headers=h).status_code == 200
+
+
+def _delegated_calls(svc, token, headers_list):
+    """Lance le serveur et appelle search_documents une fois par jeu d'en-têtes ; renvoie les textes."""
+    import httpx
+    from mcp.client.session import ClientSession
+    from mcp.client.streamable_http import streamable_http_client
+
+    from pbkb.app import create_app
+
+    port = _free_port()
+    server = uvicorn.Server(uvicorn.Config(create_app(svc), host="127.0.0.1", port=port, log_level="warning"))
+    th = threading.Thread(target=server.run, daemon=True)
+    th.start()
+    while not server.started:
+        time.sleep(0.05)
+    url = f"http://127.0.0.1:{port}/mcp/"
+
+    async def one(extra):
+        async with httpx.AsyncClient(headers={"Authorization": f"Bearer {token}", **extra}) as hc:
+            async with streamable_http_client(url, http_client=hc) as streams:
+                async with ClientSession(streams[0], streams[1]) as session:
+                    await session.initialize()
+                    schema = {t.name: t.input_schema for t in (await session.list_tools()).tools}
+                    assert "ctx" not in json.dumps(schema)  # le contexte n'est pas un paramètre visible
+                    res = await session.call_tool("search_documents", {"query": "alarme Croisette"})
+                    assert not res.is_error
+                    return json.dumps([c.model_dump() for c in res.content], ensure_ascii=False)
+    try:
+        return [asyncio.run(one(h)) for h in headers_list]
+    finally:
+        server.should_exit = True
+        th.join(5)
+
+
+def test_mcp_jeton_delegue_droits_de_la_personne(svc, tmp_path):
+    tok, digest = new_token()
+    with open(svc.s.mcp_tokens_file, "a", encoding="utf-8") as fh:
+        # groups du jeton ignorés : seuls comptent ceux de la personne
+        fh.write(f"  - name: openwebui\n    sha256: \"{digest}\"\n    groups: [kb-securite]\n    delegue: true\n")
+    svc.nc.emails = {"ada@pbcannes.org": "ada", "boss@pbcannes.org": "boss"}
+    h = svc.s.mcp_user_header
+    ada, boss, sans, inconnu = _delegated_calls(svc, tok, [
+        {h: "Ada@PBcannes.org"}, {h.lower(): "boss@pbcannes.org"}, {}, {h: "intrus@exemple.com"}])
+    assert "croisette.pdf" in ada and "alarme.pdf" not in ada      # kb-tous seulement
+    assert "alarme.pdf" in boss                                     # admin : tout
+    assert "croisette.pdf" not in sans and "alarme.pdf" not in sans  # pas d'en-tête : rien
+    assert "croisette.pdf" not in inconnu and "alarme.pdf" not in inconnu
+
+
+def test_mcp_jeton_non_delegue_ignore_l_entete(svc):
+    svc.nc.emails = {"boss@pbcannes.org": "boss"}
+    (res,) = _delegated_calls(svc, svc.hermes_token, [{svc.s.mcp_user_header: "boss@pbcannes.org"}])
+    assert "croisette.pdf" in res and "alarme.pdf" not in res     # droits du jeton (kb-tous)

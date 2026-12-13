@@ -337,7 +337,7 @@ def cmd_night() -> None:
         time.sleep(max(60, (b - dt.datetime.now(tz)).total_seconds()))
 
 
-def cmd_mcp_token(name: str, groups: list[str], memoire: str = "") -> None:
+def cmd_mcp_token(name: str, groups: list[str], memoire: str = "", delegue: bool = False) -> None:
     from .mcp_server import new_token
 
     tok, digest = new_token()
@@ -346,6 +346,8 @@ def cmd_mcp_token(name: str, groups: list[str], memoire: str = "") -> None:
     print(f"  - name: {name}\n    sha256: \"{digest}\"\n    groups: [{', '.join(groups)}]")
     if memoire:
         print(f"    memoire: \"{memoire}\"")
+    if delegue:
+        print("    delegue: true")
 
 
 def _fail(msg: str):
@@ -449,7 +451,9 @@ def main(argv: list[str] | None = None) -> None:
     a.add_argument("--user", required=True, help="identifiant Nextcloud dont on applique les droits")
     t = sub.add_parser("mcp-token", help="créer un jeton MCP (ex. pour Hermes Agent)")
     t.add_argument("--name", required=True)
-    t.add_argument("--groups", required=True, help="groupes séparés par des virgules")
+    t.add_argument("--groups", default="", help="groupes séparés par des virgules (ignorés avec --delegue)")
+    t.add_argument("--delegue", action="store_true",
+                   help="droits de la personne indiquée par le client à chaque appel (Open WebUI), pas du jeton")
     t.add_argument("--memoire", default="", help="compte Matrix dont ce jeton peut lire et écrire la mémoire")
     sub.add_parser("check", help="vérifier la configuration")
     fb = sub.add_parser("fiche-brouillon", help="brouillon de fiche Markdown d'un équipement, à partir des valeurs relevées")
@@ -497,7 +501,10 @@ def main(argv: list[str] | None = None) -> None:
         svc = get_services()
         print(svc.ask(args.question, svc.groups_for_user(args.user)).text)
     elif args.cmd == "mcp-token":
-        cmd_mcp_token(args.name, [g.strip() for g in args.groups.split(",") if g.strip()], args.memoire)
+        if not args.delegue and not args.groups.strip():
+            p.error("mcp-token : --groups ou --delegue est obligatoire")
+        cmd_mcp_token(args.name, [g.strip() for g in args.groups.split(",") if g.strip()], args.memoire,
+                      args.delegue)
     elif args.cmd == "check":
         sys.exit(cmd_check())
     elif args.cmd == "fiche-brouillon":

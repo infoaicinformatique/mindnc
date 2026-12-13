@@ -4,3 +4,8 @@ clients:
   - name: hermes
     sha256: "remplacer-par-l-empreinte"
     groups: [kb-technique]
+  # Service partagé (Open WebUI) : droits de la personne connectée, lus dans ses groupes Nextcloud
+  # (même e-mail), et non droits du jeton. Générer :  pbkb mcp-token --name openwebui --delegue
+  # - name: openwebui
+  #   sha256: "remplacer-par-l-empreinte"
+  #   delegue: true
