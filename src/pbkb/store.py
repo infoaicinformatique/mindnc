@@ -4,11 +4,15 @@ un extrait qu'il n'a pas le droit de lire."""
 
 from __future__ import annotations
 
+import logging
+import math
 import uuid
 from dataclasses import dataclass, field
 
 from qdrant_client import QdrantClient
 from qdrant_client import models as qm
+
+log = logging.getLogger("pbkb.store")
 
 NS = uuid.UUID("5b1e3f0a-8c1d-4a57-9d55-70616c6d6263")
 
@@ -45,6 +49,25 @@ class Store:
         )
         for f in ("file_id", "groups", "kind"):
             self.c.create_payload_index(self.col, f, qm.PayloadSchemaType.KEYWORD)
+        self.ensure_text_index()
+
+    _text_ready = False
+
+    def ensure_text_index(self) -> None:
+        """Index plein texte (mots en minuscules) du texte des extraits et du chemin des fichiers, pour la
+        recherche par mots exacts. Ajouté aussi à un index existant (construit par Qdrant en arrière-plan)."""
+        if self._text_ready or not self.exists():
+            return
+        try:
+            schema = self.c.get_collection(self.col).payload_schema or {}
+            params = qm.TextIndexParams(type=qm.TextIndexType.TEXT, tokenizer=qm.TokenizerType.WORD,
+                                        lowercase=True, min_token_len=2, max_token_len=40)
+            for f in ("text", "path"):
+                if f not in schema:
+                    self.c.create_payload_index(self.col, f, field_schema=params, wait=False)
+            self._text_ready = True
+        except Exception:  # la recherche par mots exacts reste possible, plus lente, sans cet index
+            log.warning("index plein texte non créé", exc_info=True)
 
     def exists(self) -> bool:
         return self.c.collection_exists(self.col)
@@ -102,15 +125,29 @@ class Store:
         for i in range(0, len(points), 256):
             self.c.upsert(self.col, points=points[i:i + 256])
 
-    def search(self, vector: list[float], groups: list[str], k: int = 8, kind: str | None = None) -> list[Hit]:
+    def _acl_must(self, groups: list[str], kind: str | None) -> list | None:
+        """Conditions de droits (None : rien n'est lisible)."""
         if not groups or not self.exists():
-            return []
+            return None
         members = getattr(groups, "members", ())
         if any(not m for m in members):  # un membre sans aucun droit : rien n'est lisible par tous
-            return []
+            return None
         must = [qm.FieldCondition(key="groups", match=qm.MatchAny(any=list(g))) for g in [groups, *members]]
         if kind:
             must.append(qm.FieldCondition(key="kind", match=qm.MatchValue(value=kind)))
+        return must
+
+    @staticmethod
+    def _hit(p, score: float) -> Hit:
+        return Hit(score=score, text=p.payload["text"], path=p.payload["path"], name=p.payload["name"],
+                   page=p.payload["page"], link=p.payload.get("link", ""), method=p.payload.get("method", ""),
+                   loc=p.payload.get("loc", ""), file_id=p.payload.get("file_id", ""),
+                   kind=p.payload.get("kind", ""), groups=list(p.payload.get("groups", [])))
+
+    def search(self, vector: list[float], groups: list[str], k: int = 8, kind: str | None = None) -> list[Hit]:
+        must = self._acl_must(groups, kind)
+        if must is None:
+            return []
         res = self.c.query_points(
             self.col,
             query=vector,
@@ -118,10 +155,44 @@ class Store:
             with_payload=True,
             query_filter=qm.Filter(must=must),
         ).points
-        return [
-            Hit(score=p.score, text=p.payload["text"], path=p.payload["path"], name=p.payload["name"],
-                page=p.payload["page"], link=p.payload.get("link", ""), method=p.payload.get("method", ""),
-                loc=p.payload.get("loc", ""), file_id=p.payload.get("file_id", ""),
-                kind=p.payload.get("kind", ""), groups=list(p.payload.get("groups", [])))
-            for p in res
-        ]
+        return [self._hit(p, p.score) for p in res]
+
+    def keyword_search(self, terms: list[str], groups: list[str], k: int = 8, kind: str | None = None,
+                       max_share: float = 0.02, per_term: int = 200) -> list[Hit]:
+        """Extraits contenant les mots exacts (dans leur texte ou dans le chemin du fichier), parmi ceux
+        lisibles avec ces droits. Un mot présent dans trop d'extraits (plus de `max_share` de l'index, au
+        moins 50) ne départage rien et est ignoré. Score : rareté des mots trouvés, bonus s'ils sont dans
+        le chemin (nom du fichier ou dossier)."""
+        must = self._acl_must(groups, kind)
+        if must is None or not terms:
+            return []
+        self.ensure_text_index()
+        total = self.c.count(self.col, count_filter=qm.Filter(must=must), exact=False).count or 1
+        limit = max(50, int(total * max_share))
+        score: dict[str, float] = {}
+        points: dict[str, object] = {}
+        for term in terms:
+            # variantes de casse : utiles tant que l'index plein texte (en minuscules) n'est pas construit
+            forms = dict.fromkeys([term, term.upper(), term.capitalize()])
+            cond = qm.Filter(must=must, should=[qm.FieldCondition(key=f, match=qm.MatchText(text=t))
+                                                for f in ("text", "path") for t in forms])
+            n = self.c.count(self.col, count_filter=cond, exact=True).count
+            if not n or n > limit:
+                continue
+            weight = math.log(1 + total / n)
+            found, _ = self.c.scroll(self.col, scroll_filter=cond, limit=min(n, per_term),
+                                     with_payload=True, with_vectors=False)
+            for p in found:
+                pid = str(p.id)
+                in_path = term in p.payload.get("path", "").lower()
+                score[pid] = score.get(pid, 0.0) + weight * (1.5 if in_path else 1.0)
+                points[pid] = p
+        best, per_file = [], {}
+        for pid in sorted(score, key=lambda pid: -score[pid]):  # au plus 2 extraits par fichier : variété
+            fid = points[pid].payload.get("file_id", "")
+            if per_file.get(fid, 0) < 2:
+                per_file[fid] = per_file.get(fid, 0) + 1
+                best.append(pid)
+            if len(best) >= k:
+                break
+        return [self._hit(points[pid], score[pid]) for pid in best]

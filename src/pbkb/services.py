@@ -138,7 +138,8 @@ class Services:
             return Answer(overview_answer(question, groups, "data", self.s.roots, self.llm.chat, hint), [],
                           engine="local")
         return answer(question, groups, self.store, self.embedder, self.llm, self.s.top_k,
-                      facts=self.facts, claude=self.claude, uid=uid, notify=notify, user_context=user_context)
+                      facts=self.facts, claude=self.claude, uid=uid, notify=notify, user_context=user_context,
+                      keywords=self.s.keyword_search, synonyms_file=self.s.synonyms_file)
 
     def index_status(self, groups: list[str]) -> str:
         """Réponse à « état de l'index » (documents visibles par ces groupes, progression)."""

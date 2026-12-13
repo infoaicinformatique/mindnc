@@ -16,6 +16,7 @@ from .calc import apply_calc_blocks
 from .claude import ESCALATE_TOKEN, ClaudeClient, filter_hits, redact, should_escalate
 from .facts import FactStore
 from .models import ModelError, OpenAICompat
+from .motscles import fuse, lexicon, query_terms
 from .store import Hit, Store
 
 log = logging.getLogger("pbkb.answer")
@@ -78,12 +79,23 @@ def query_vector(embedder, text: str) -> list[float]:
     return embedder.embed([text])[0]
 
 
-def retrieve(question: str, groups: list[str], store: Store, embedder: OpenAICompat, k: int) -> list[Hit]:
+def retrieve(question: str, groups: list[str], store: Store, embedder: OpenAICompat, k: int,
+             keywords: bool = True, synonyms_file: str = "config/synonymes.yaml") -> list[Hit]:
+    """Fiches validées d'abord, puis les extraits : recherche par le sens fusionnée (par rang) avec la
+    recherche par mots exacts et synonymes (sigles, mots courts, nom de fichier et dossier)."""
     vec = query_vector(embedder, question)
     fiches = [h for h in store.search(vec, groups, 3, kind="fiche") if h.score >= 0.3]
     seen = {(h.file_id, h.page, h.text) for h in fiches}
-    rest = [h for h in store.search(vec, groups, k) if (h.file_id, h.page, h.text) not in seen]
-    return (fiches + rest)[: k + len(fiches)]
+    dense = store.search(vec, groups, 2 * k if keywords else k)
+    exact: list[Hit] = []
+    if keywords:
+        try:
+            exact = store.keyword_search(query_terms(question, lexicon(synonyms_file)), groups, 2 * k)
+        except Exception:  # la recherche par le sens suffit à répondre
+            log.warning("recherche par mots exacts en échec", exc_info=True)
+    merged = fuse(dense, exact, k=3 * k) if exact else dense
+    rest = [h for h in merged if (h.file_id, h.page, h.text) not in seen]
+    return (fiches + rest[:k])[: k + len(fiches)]
 
 
 def status_block(hits: list[Hit], facts: FactStore | None, max_lines: int = 25,
@@ -164,7 +176,8 @@ def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompa
     from .acl import can_see
 
     try:
-        mine = retrieve(question, list(groups), store, embedder, k)  # ce que le demandeur seul pourrait lire
+        mine = retrieve(question, list(groups), store, embedder, k, kw.get("keywords", True),
+                        kw.get("synonyms_file", "config/synonymes.yaml"))  # ce que le demandeur seul pourrait lire
     except Exception:
         log.exception("contrôle des documents réservés impossible")
         return a
@@ -187,11 +200,12 @@ def answer(question: str, groups: list[str], store: Store, embedder: OpenAICompa
 def _answer(question: str, groups: list[str], store: Store, embedder: OpenAICompat, llm: OpenAICompat,
            k: int = 8, facts: FactStore | None = None, claude: ClaudeOptions | None = None,
            uid: str | None = None, notify: Callable[[str], None] | None = None,
-           user_context: str = "", mask: bool = True) -> Answer:
+           user_context: str = "", mask: bool = True, keywords: bool = True,
+           synonyms_file: str = "config/synonymes.yaml") -> Answer:
     if not groups:
         return Answer("Vous n'avez accès à aucun document de la base de connaissances. "
                       "Contactez AIC Informatique pour obtenir les droits.", [])
-    hits = retrieve(question, groups, store, embedder, k)
+    hits = retrieve(question, groups, store, embedder, k, keywords, synonyms_file)
     if not hits:
         if getattr(groups, "members", None):  # salon : la réponse est lue par tous ses membres
             return Answer("Je ne trouve pas cette information dans les documents que tous les membres de ce "

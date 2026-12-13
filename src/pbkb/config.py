@@ -176,6 +176,10 @@ class Settings(BaseSettings):
     chunk_size: int = 1200
     chunk_overlap: int = 200
     top_k: int = 8
+    # Recherche par mots exacts (sigles, mots courts, nom de fichier et dossier) en plus de la recherche
+    # par le sens, avec les synonymes de ce fichier (facultatif, modifiable à chaud).
+    keyword_search: bool = True
+    synonyms_file: str = "config/synonymes.yaml"
     # En dessous de ce nombre de caractères, une page PDF est considérée comme scannée.
     min_native_chars: int = 40
     ocr_dpi: int = 300
