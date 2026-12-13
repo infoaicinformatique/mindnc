@@ -124,6 +124,7 @@ cp config/matrix_users.example.yaml config/matrix_users.yaml
 ```
 Complétez `.env`, puis adaptez `config/acl.yaml` (dossiers → groupes LDAP).
 Une règle sur un sous-dossier **remplace** celle du parent. Sans règle, l'accès est refusé à tous, sauf à `admin_groups`.
+La base couvre tous les domaines (technique, finance, RH, direction…) : un domaine = un dossier + une règle + des groupes. Marche à suivre et tests par profil : `deploy/nouveau-domaine.md`.
 
 Par défaut, `@jdupont:matrix.pbcannes.org` correspond à l'utilisateur Nextcloud `jdupont`. Listez les exceptions dans `config/matrix_users.yaml`.
 
@@ -143,6 +144,7 @@ Pour tester une question avec les droits d'un utilisateur :
 ```bash
 docker compose run --rm api pbkb ask "Hauteur sous plafond du salon Croisette ?" --user jdupont
 ```
+Pour voir les droits sans poser de question : `pbkb droits` (bilan par domaine), `pbkb droits --user <identifiant ou e-mail>` (ce que voit une personne), `pbkb droits --profils config/profils.yaml` (un compte de test par profil, code de sortie 1 en cas d'écart).
 
 ### 5. Utilisation dans le chat
 - **En privé** : ouvrez une discussion avec `@atlas:matrix.pbcannes.org` et posez votre question.

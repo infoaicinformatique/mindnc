@@ -1,4 +1,4 @@
-"""Ligne de commande : pbkb serve | bot | ingest | night | ask | mcp-token | check."""
+"""Ligne de commande : pbkb serve | bot | ingest | night | ask | mcp-token | check | droits."""
 
 from __future__ import annotations
 
@@ -436,6 +436,42 @@ def cmd_check() -> int:
     return 0 if ok else 1
 
 
+def cmd_droits(user: str, profils: str, question: str) -> int:
+    """Bilan des droits par domaine, ce que voit une personne, ou test d'un compte par profil."""
+    from . import droits
+
+    svc = get_services()
+    acl, index = svc.acl(), droits.load_index("data/state.json")
+
+    def resolve(compte: str) -> tuple[str, list[str]]:
+        uid = svc.nc.user_by_email(compte) if "@" in compte else compte
+        if not uid:
+            raise LookupError("aucun compte Nextcloud (ou plusieurs) avec cette adresse e-mail")
+        return uid, svc.nc.user_groups(uid)
+
+    if user:
+        uid, groups = resolve(user)
+        print(droits.format_user(user, uid, groups, acl, index))
+        return 0
+    if profils:
+        search = None
+        if question:
+            vec = svc.embedder.embed([question])[0]
+            search = lambda groups: [h.path for h in svc.store.search(vec, groups, k=max(svc.s.top_k, 20))]  # noqa: E731
+        results = [droits.check_profile(p, acl, resolve, index, search) for p in droits.load_profiles(profils)]
+        print(droits.format_profiles(results))
+        return 0 if all(r.ok for r in results) else 1
+    try:
+        known = droits.known_groups_from(svc.nc)
+    except Exception as e:
+        print(f"(groupes Nextcloud non vérifiés : {e})")
+        known = None
+    if not index:
+        print("(index vide ou introuvable : data/state.json ; les nombres de documents seront à 0)")
+    print(droits.format_audit(acl, droits.audit(acl, index, svc.s.roots, known)))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     p = argparse.ArgumentParser(prog="pbkb", description="Base de connaissances IA Palm Beach")
@@ -456,6 +492,11 @@ def main(argv: list[str] | None = None) -> None:
                    help="droits de la personne indiquée par le client à chaque appel (Open WebUI), pas du jeton")
     t.add_argument("--memoire", default="", help="compte Matrix dont ce jeton peut lire et écrire la mémoire")
     sub.add_parser("check", help="vérifier la configuration")
+    dr = sub.add_parser("droits", help="droits par domaine : bilan d'acl.yaml, ce que voit une personne, "
+                                       "test d'un compte par profil")
+    dr.add_argument("--user", default="", help="identifiant Nextcloud ou e-mail : domaines lisibles par cette personne")
+    dr.add_argument("--profils", default="", help="fichier des comptes de test par profil (config/profils.yaml)")
+    dr.add_argument("--question", default="", help="avec --profils : vraie recherche dans l'index pour chaque profil")
     fb = sub.add_parser("fiche-brouillon", help="brouillon de fiche Markdown d'un équipement, à partir des valeurs relevées")
     fb.add_argument("equipement")
     fb.add_argument("--deposer", action="store_true", help="déposer le brouillon dans <fiches>/_Brouillons sur Nextcloud")
@@ -507,6 +548,8 @@ def main(argv: list[str] | None = None) -> None:
                       args.delegue)
     elif args.cmd == "check":
         sys.exit(cmd_check())
+    elif args.cmd == "droits":
+        sys.exit(cmd_droits(args.user, args.profils, args.question))
     elif args.cmd == "fiche-brouillon":
         from .fiches import draft_fiche
 

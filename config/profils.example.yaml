@@ -1,0 +1,29 @@
+# Comptes de test, un par profil, pour `pbkb droits --profils config/profils.yaml`
+# (copier en config/profils.yaml, fichier non versionné).
+#
+# compte : identifiant Nextcloud ou adresse e-mail (comme Open WebUI / Authentik).
+# voit / ne_voit_pas : dossiers de config/acl.yaml (domaines). La commande échoue (code 1) si un
+# compte ne voit pas un domaine attendu, en voit un interdit, ou si l'index n'est pas encore à jour.
+# Avec --question "…", une vraie recherche est faite dans l'index pour chaque profil.
+
+profils:
+  - nom: Technicien
+    compte: jdupont
+    voit: ["/Base de connaissances/Commun", "/Base de connaissances/Technique"]
+    ne_voit_pas: ["/Base de connaissances/Finance", "/Base de connaissances/RH", "/Base de connaissances/Sécurité"]
+
+  - nom: Comptable
+    compte: comptable@pbcannes.org
+    voit: ["/Base de connaissances/Commun", "/Base de connaissances/Finance"]
+    ne_voit_pas: ["/Base de connaissances/Technique", "/Base de connaissances/RH"]
+
+  - nom: Ressources humaines
+    compte: rh@pbcannes.org
+    voit: ["/Base de connaissances/Commun", "/Base de connaissances/RH"]
+    ne_voit_pas: ["/Base de connaissances/Finance", "/Base de connaissances/RH/Confidentiel"]
+
+  - nom: Personnel de salle
+    compte: serveur.test
+    voit: ["/Base de connaissances/Commun", "/Base de connaissances/RH/Livret d'accueil"]
+    ne_voit_pas: ["/Base de connaissances/Technique", "/Base de connaissances/Finance",
+                  "/Base de connaissances/RH", "/Base de connaissances/Sécurité"]
