@@ -573,3 +573,16 @@ def test_arret_a_l_heure_de_fin_compte_les_fichiers_restants(tmp_path, store, ac
         ing.time.time = real_time
     assert rep.stopped_by_deadline and rep.indexed == 2 and rep.remaining == 3
     assert "3 fichier(s) restant(s), environ 2 nuit(s)" in rep.summary()
+
+
+def test_redact_ignores_ordinary_words_after_keywords():
+    from pbkb.claude import redact
+
+    # faux positif vu le 13/12 dans une réponse d'Atlas
+    assert redact("Je ne trouve pas d'information identifiant une baie nommée B2") == (
+        "Je ne trouve pas d'information identifiant une baie nommée B2", 0)
+    assert redact("le mot de passe de la GTB")[1] == 0
+    assert redact("le pin parasol")[1] == 0
+    for t in ("mot de passe Zebra", "mdp Azerty123!", "PIN 1234", "identifiants admin/admin", "code alarme 4242"):
+        out, n = redact(t)
+        assert n == 1 and "[MASQUÉ]" in out, t

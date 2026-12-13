@@ -238,7 +238,10 @@ def previous(base: Path, current: Path | None = None) -> dict[str, dict] | None:
 
 
 def compare(results: list[Result], before: dict[str, dict] | None) -> tuple[list[tuple], list[tuple]]:
-    """(régressions, progrès) : (id, état avant, état maintenant, critères perdus ou gagnés)."""
+    """(régressions, progrès) : (id, état avant, état maintenant, critères perdus ou gagnés).
+
+    Seuls les critères notés dans les deux passages comptent : un critère ajouté au barème (ou une
+    question modifiée) ne crée pas de fausse régression."""
     worse, better = [], []
     if not before:
         return worse, better
@@ -246,15 +249,21 @@ def compare(results: list[Result], before: dict[str, dict] | None) -> tuple[list
         b = before.get(r.id)
         if not b:
             continue
-        old = b.get("criteres", {})
-        lost = [k for k, v in old.items() if v and not r.criteres.get(k, False)]
-        won = [k for k, v in r.criteres.items() if v and not old.get(k, False)]
+        was = b.get("etat", "?")
         if r.erreur and not b.get("erreur"):
-            lost = lost or ["erreur"]
-        if r.score < b.get("score", 0) - 1e-9 or lost and r.score <= b.get("score", 0):
-            worse.append((r.id, b.get("etat", "?"), r.etat, lost))
-        elif r.score > b.get("score", 0) + 1e-9:
-            better.append((r.id, b.get("etat", "?"), r.etat, won))
+            worse.append((r.id, was, r.etat, ["erreur"]))
+            continue
+        if b.get("erreur") and not r.erreur:
+            better.append((r.id, was, r.etat, ["plus d'erreur"]))
+            continue
+        old = b.get("criteres", {})
+        common = [k for k in r.criteres if k in old]
+        lost = [k for k in common if old[k] and not r.criteres[k]]
+        won = [k for k in common if r.criteres[k] and not old[k]]
+        if lost:
+            worse.append((r.id, was, r.etat, lost))
+        elif won:
+            better.append((r.id, was, r.etat, won))
     return worse, better
 
 

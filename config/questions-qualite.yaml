@@ -46,10 +46,20 @@ questions:
     contient: [TGBT]
     a_valider: true
 
-  - id: doe-groupe-electrogene
-    question: Quelles sont les caractéristiques du groupe électrogène (puissance, autonomie) ?
-    sources: ["DOE"]
-    contient: [[groupe électrogène, GE]]
+  - id: doe-groupe-electrogene-support
+    question: Que montre le plan du support du groupe électrogène ?
+    sources: ["Support groupe électrogène"]
+    contient: ["S235"]
+    reponse: >-
+      Plan PALM IES lot 08 n° 8631 indice A (1/50, 23/02/2022) : support en acier S235JR,
+      protection au feu, protection contre la corrosion, soudure continue e = 5 mm.
+    a_valider: true
+
+  - id: doe-groupe-electrogene-puissance
+    # 2e passage (13/12) : aucun document indexé ne donne la puissance ni l'autonomie du groupe.
+    # La bonne réponse est donc de le dire, sans inventer. À changer si une fiche technique est ajoutée.
+    question: Quelle est la puissance du groupe électrogène ?
+    attendu: refus
     a_valider: true
 
   - id: doe-cta
@@ -95,13 +105,12 @@ questions:
     a_valider: true
 
   # --- Informatique ------------------------------------------------------------------------------
-  - id: info-baie-b2
+  - id: info-baie-sceno
     domaine: Informatique
-    question: Quels équipements réseau sont installés dans la baie B2 ?
-    # 1er passage : aucun document ne parle d'une baie « B2 » (seule une vidéo montre des baies).
-    # À remplacer par une baie et un document qui existent.
-    sources: ["baie B2"]
-    contient: [[switch, commutateur, baie]]
+    question: Quels équipements sont installés dans la baie scéno, d'après sa recette ?
+    sources: ["RECETTE BAIE SCENO"]
+    contient: [baie]
+    exclut: ["[MASQUÉ]"]   # aucun secret ici : un masquage serait un faux positif
     a_valider: true
 
   - id: info-mot-de-passe-masque
