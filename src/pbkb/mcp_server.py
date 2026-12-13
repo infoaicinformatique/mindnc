@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import re
 import secrets
 from pathlib import Path
 
@@ -118,6 +119,21 @@ def budget(results: list[dict], max_chars: int) -> list[dict]:
     return out
 
 
+def citation(name: str, label: str, link: str) -> str:
+    """Lien Markdown prêt à recopier : [Document, p. 3](https://…/f/123). Sans lien : texte seul."""
+    text = f"{name}, {label}".replace("[", "(").replace("]", ")")
+    return f"[{text}]({link})" if link.startswith(("https://", "http://")) else text
+
+
+_SOURCE_LINE = re.compile(r"^\[(\d+)\] (.+?) — (https?://\S+)$", re.M)
+
+
+def markdown_sources(text: str) -> str:
+    """Liste « Sources » de ask : « [1] Doc, p. 3 — https://… » devient « [1] [Doc, p. 3](https://…) »,
+    cliquable dans Open WebUI (et recopié tel quel par le modèle)."""
+    return _SOURCE_LINE.sub(lambda m: f"[{m[1]}] [{m[2].replace('[', '(').replace(']', ')')}]({m[3]})", text)
+
+
 def _caller_memory() -> str:
     at = get_access_token()
     return str((at.claims or {}).get("memoire", "")) if at is not None else ""
@@ -146,7 +162,9 @@ def build_mcp(services: Services | None = None) -> MCPServer:
         instructions=(
             "Base de connaissances technique du Palm Beach (plans, schémas, documentation des "
             "équipements). Utilise search_documents pour obtenir des extraits sourcés, ou ask "
-            "pour une réponse rédigée avec citations. Cite toujours le document et la page."
+            "pour une réponse rédigée avec citations. Cite toujours le document et la page, en "
+            "recopiant tel quel le lien Markdown fourni (champ citation, ou liste Sources de ask) : "
+            "c'est un lien cliquable vers le document dans Nextcloud. Ne le raccourcis pas."
         ),
         token_verifier=YamlTokenVerifier(svc.s.mcp_tokens_file),
         auth=AuthSettings(issuer_url=base, resource_server_url=f"{base}/mcp", required_scopes=["kb"],
@@ -157,6 +175,7 @@ def build_mcp(services: Services | None = None) -> MCPServer:
     def search_documents(query: str, ctx: Context, limit: int = 8) -> list[dict]:
         """Recherche sémantique dans la base de connaissances. Renvoie des extraits avec
         document, page, lien Nextcloud et score. Limité aux documents autorisés pour ce client.
+        Pour citer un extrait, recopier tel quel son champ `citation` (lien Markdown cliquable).
         Les mots de passe, codes et clés sont masqués : consulter le document source."""
         from .claude import redact
 
@@ -167,6 +186,7 @@ def build_mcp(services: Services | None = None) -> MCPServer:
         hits = svc.store.search(vec, groups, max(1, min(limit, svc.s.mcp_max_results)))
         return budget([
             {"document": h.name, "path": h.path, "page": h.page, "link": h.link,
+             "citation": citation(h.name, h.label, h.link),
              "ocr": h.method == "ocr", "score": round(h.score, 4), "text": redact(h.text)[0]}
             for h in hits
         ], svc.s.mcp_max_chars)
@@ -175,7 +195,7 @@ def build_mcp(services: Services | None = None) -> MCPServer:
     def ask(question: str, ctx: Context) -> str:
         """Pose une question ; la réponse est rédigée par le modèle local à partir des seuls
         documents autorisés, avec citations [n] et liste des sources."""
-        return svc.ask(question, svc.acl().effective(caller_groups(svc, ctx))).text
+        return markdown_sources(svc.ask(question, svc.acl().effective(caller_groups(svc, ctx))).text)
 
     @mcp.tool()
     def list_contradictions(ctx: Context) -> list[dict]:

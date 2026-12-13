@@ -86,6 +86,7 @@ def test_mcp_requires_token_and_filters(svc):
                          "memoire_rappel", "memoire_retenir", "memoire_lire", "memoire_oublier"}
         text = json.dumps([c.model_dump() for c in res.content], ensure_ascii=False)
         assert "croisette.pdf" in text and "4242" not in text
+        assert "](https://cloud.test/f/" in text   # champ citation : lien Markdown prêt à recopier
     finally:
         server.should_exit = True
         th.join(5)
@@ -165,3 +166,14 @@ def test_mcp_jeton_non_delegue_ignore_l_entete(svc):
     svc.nc.emails = {"boss@pbcannes.org": "boss"}
     (res,) = _delegated_calls(svc, svc.hermes_token, [{svc.s.mcp_user_header: "boss@pbcannes.org"}])
     assert "croisette.pdf" in res and "alarme.pdf" not in res     # droits du jeton (kb-tous)
+
+
+def test_citations_cliquables():
+    from pbkb.mcp_server import citation, markdown_sources
+
+    assert citation("plan [v2].pdf", "p. 3", "https://nc.test/f/12") == "[plan (v2).pdf, p. 3](https://nc.test/f/12)"
+    assert citation("plan.pdf", "p. 3", "") == "plan.pdf, p. 3"
+    txt = "Réponse [1].\n\n**Sources**\n[1] croisette.pdf, p. 1 ✓ — https://nc.test/f/42\n[2] sans lien — "
+    out = markdown_sources(txt)
+    assert "[1] [croisette.pdf, p. 1 ✓](https://nc.test/f/42)" in out
+    assert out.startswith("Réponse [1].") and out.endswith("[2] sans lien — ")
