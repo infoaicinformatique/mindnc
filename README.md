@@ -171,6 +171,8 @@ Ajoutez l'entrée affichée dans `config/mcp_tokens.yaml`. Côté Open WebUI :
 
 Sans en-tête, ou si aucun compte Nextcloud (ou plusieurs) n'a cette adresse, rien n'est visible. Le serveur fait confiance à l'en-tête parce que seul Open WebUI détient le jeton : ne le copiez nulle part ailleurs.
 
+**Mieux, sans secret partagé : connexion par Authentik.** Open WebUI transmet le jeton d'accès Authentik de la personne ; pbkb le vérifie (`PBKB_OIDC_ISSUER`, `PBKB_OIDC_AUDIENCE`) et applique les groupes Nextcloud du compte qui a son e-mail. Réglages complets : `deploy/authentik-openwebui.md`.
+
 ## Développement
 ```bash
 python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"

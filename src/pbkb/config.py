@@ -191,6 +191,13 @@ class Settings(BaseSettings):
     # mcp_tokens.yaml) : Open WebUI l'envoie avec ENABLE_FORWARD_USER_INFO_HEADERS=true. Les droits
     # sont alors ceux de son compte Nextcloud, comme dans Atlas, et non ceux du jeton.
     mcp_user_header: str = "X-OpenWebUI-User-Email"
+    # Jetons Authentik (OpenID Connect) acceptés par le serveur MCP : Open WebUI connecté par Authentik
+    # transmet le jeton d'accès de la personne (authentification « OAuth » de l'outil). Émetteur exact
+    # (ex. http://192.168.100.236:9000/application/o/open-webui/) et audience (Client ID). Vide = désactivé.
+    oidc_issuer: str = ""
+    oidc_audience: str = ""
+    oidc_jwks_url: str = ""          # vide = <émetteur>jwks/ (Authentik)
+    oidc_email_claim: str = "email"
     mcp_max_chars: int = 16000
     mcp_max_results: int = 12
 
