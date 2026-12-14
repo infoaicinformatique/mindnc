@@ -43,6 +43,24 @@ LOCAL_ESCALATION = (f"\n10. Si la question demande une analyse, une comparaison 
                     f"mener de façon fiable à partir de ces extraits, réponds uniquement : {ESCALATE_TOKEN}")
 
 
+PISTES = """
+
+MODE « PISTES » : la personne cherche aussi des éléments proches pour nourrir sa réflexion. Ta réponse a
+TOUJOURS deux parties, avec ces titres exacts :
+
+**Réponse exacte**
+Ce que les extraits disent précisément sur la question, avec sources (règles 1 à 9). Si rien ne répond
+exactement : « Je ne trouve pas cette information dans les documents auxquels vous avez accès. »
+
+**Pistes approchantes (à vérifier)**
+Au plus {max} éléments PROCHES de la question (équipement, local, lot, document, fournisseur, procédure
+comparables), les plus utiles d'abord, un par ligne : « – <élément> : <ce qui le rapproche de la question> ;
+<ce qui l'en distingue> [n] ». Chaque piste cite sa source. Ne déduis JAMAIS une valeur (référence, adresse
+IP, puissance, cote, prix, date) d'un cas voisin : une piste montre où chercher ou à quoi comparer, elle ne
+donne pas la réponse. Ne répète pas la réponse exacte. Sans élément vraiment proche : « Aucune piste proche
+dans les documents. »"""
+
+
 @dataclass
 class Answer:
     text: str
@@ -162,13 +180,18 @@ pour répondre (localisation, équipements, alimentation, références, document
 
 Question : {question}"""
 
+REFORMULATE_PISTES = """ Élargis aussi : sujets voisins, équipements ou locaux comparables, autres lots ou bâtiments, documents qui traitent d'un cas semblable."""
 
-def reformulate(question: str, llm, n: int) -> list[str]:
+
+def reformulate(question: str, llm, n: int, wider: bool = False) -> list[str]:
     """Reformulations de la question pour des recherches complémentaires ([] en cas d'échec)."""
     if n <= 0:
         return []
     try:
-        text = llm.chat([{"role": "user", "content": REFORMULATE.format(n=n, question=question)}],
+        prompt = REFORMULATE.format(n=n, question=question)
+        if wider:
+            prompt = prompt.replace("\n\nQuestion :", REFORMULATE_PISTES + "\n\nQuestion :", 1)
+        text = llm.chat([{"role": "user", "content": prompt}],
                         temperature=0.3, max_tokens=400)
     except Exception:
         log.warning("reformulation de la question impossible : recherche simple", exc_info=True)
@@ -184,12 +207,13 @@ def reformulate(question: str, llm, n: int) -> list[str]:
 
 def retrieve_multi(question: str, groups: list[str], store: Store, embedder: OpenAICompat, k: int,
                    keywords: bool = True, synonyms_file: str = "config/synonymes.yaml", llm=None,
-                   reformulations: int = 0, multi_k: int = 0) -> list[Hit]:
+                   reformulations: int = 0, multi_k: int = 0, wider: bool = False,
+                   per_file: int = 0) -> list[Hit]:
     """Plusieurs recherches (la question, puis ses reformulations) fusionnées par rang : un sujet
     dispersé dans plusieurs documents (baie, alimentation, câblage…) est mieux couvert qu'avec une seule.
     Les fiches validées restent en tête."""
     base = retrieve(question, groups, store, embedder, k, keywords, synonyms_file)
-    queries = reformulate(question, llm, reformulations) if llm is not None else []
+    queries = reformulate(question, llm, reformulations, wider) if llm is not None else []
     if not queries:
         return base
     log.info("recherches complémentaires : %s", " | ".join(queries))
@@ -197,7 +221,16 @@ def retrieve_multi(question: str, groups: list[str], store: Store, embedder: Ope
     fiches = [h for h in base if h.kind == "fiche"]
     seen = {(h.file_id, h.page, h.text) for h in fiches}
     total = max(k, multi_k or k)
-    rest = [h for h in fuse(*lists, k=total + len(fiches)) if (h.file_id, h.page, h.text) not in seen]
+    rest = [h for h in fuse(*lists, k=(total + len(fiches)) * (3 if per_file else 1))
+            if (h.file_id, h.page, h.text) not in seen]
+    if per_file:  # diversité : un même document ne prend pas toute la place (pistes)
+        count: dict = {}
+        kept = []
+        for h in rest:
+            count[h.file_id] = count.get(h.file_id, 0) + 1
+            if count[h.file_id] <= per_file:
+                kept.append(h)
+        rest = kept
     return fiches + rest[:total]
 
 
@@ -261,12 +294,18 @@ def _answer(question: str, groups: list[str], store: Store, embedder: OpenAIComp
            k: int = 8, facts: FactStore | None = None, claude: ClaudeOptions | None = None,
            uid: str | None = None, notify: Callable[[str], None] | None = None,
            user_context: str = "", mask: bool = True, keywords: bool = True,
-           synonyms_file: str = "config/synonymes.yaml", reformulations: int = 0, multi_k: int = 0) -> Answer:
+           synonyms_file: str = "config/synonymes.yaml", reformulations: int = 0, multi_k: int = 0,
+           pistes: int = 0) -> Answer:
+    """pistes > 0 : mode « pistes » (au plus `pistes` éléments approchants, recherche élargie et diversifiée)."""
     if not groups:
         return Answer("Vous n'avez accès à aucun document de la base de connaissances. "
                       "Contactez AIC Informatique pour obtenir les droits.", [])
-    hits = retrieve_multi(question, groups, store, embedder, k, keywords, synonyms_file, llm,
-                          reformulations, multi_k)
+    if pistes:  # recherche plus large, et pas plus de 2 extraits par document pour couvrir des cas voisins
+        hits = retrieve_multi(question, groups, store, embedder, max(k, multi_k), keywords, synonyms_file, llm,
+                              max(reformulations, 4), max(k, multi_k) + 8, wider=True, per_file=2)
+    else:
+        hits = retrieve_multi(question, groups, store, embedder, k, keywords, synonyms_file, llm,
+                              reformulations, multi_k)
     if not hits:
         if getattr(groups, "members", None):  # salon : la réponse est lue par tous ses membres
             return Answer("Je ne trouve pas cette information dans les documents que tous les membres de ce "
@@ -301,9 +340,11 @@ def _answer(question: str, groups: list[str], store: Store, embedder: OpenAIComp
             return llm.chat([{"role": "system", "content": system},
                              {"role": "user", "content": prompt_for(short, with_user_context=False)}]), short
 
+    base_system = SYSTEM + (PISTES.format(max=pistes) if pistes else "")
     wants_claude = claude is not None and should_escalate(question)
     if not wants_claude:
-        system = SYSTEM + (LOCAL_ESCALATION if claude is not None else "")
+        system = (SYSTEM + (LOCAL_ESCALATION if claude is not None else "")
+                  + (PISTES.format(max=pistes) if pistes else ""))
         text, used = local(system, hits)
         if claude is None or ESCALATE_TOKEN not in text:
             return _finish(text.replace(ESCALATE_TOKEN, "").strip() or
@@ -313,7 +354,7 @@ def _answer(question: str, groups: list[str], store: Store, embedder: OpenAIComp
     # --- Escalade vers Claude, sur extraits filtrés -------------------------------------------
     f = filter_hits(hits, claude.excluded_paths, claude.excluded_groups)
     if not f.hits:
-        text, used = local(SYSTEM, hits)
+        text, used = local(base_system, hits)
         return _finish(text, used, "local", ["Question complexe, mais les documents concernés sont sensibles : "
                                              "réponse produite en local uniquement."], masked=bool(masked))
     if notify:
@@ -321,10 +362,10 @@ def _answer(question: str, groups: list[str], store: Store, embedder: OpenAIComp
                f"(mots de passe et documents sensibles retirés). Réponse dans 20 à 30 secondes environ…")
     claude.client.log(uid, len(question), f)
     try:
-        text = claude.client.ask(SYSTEM, prompt_for(f.hits, with_user_context=False))
+        text = claude.client.ask(base_system, prompt_for(f.hits, with_user_context=False))
     except Exception as e:
         log.warning("Claude indisponible (%s) : réponse locale", e)
-        text, used = local(SYSTEM, hits)
+        text, used = local(base_system, hits)
         return _finish(text, used, "local", ["Claude est indisponible : réponse produite en local."],
                        masked=bool(masked))
     notes = ["Réponse rédigée par Claude (Anthropic) à partir d'extraits filtrés."]

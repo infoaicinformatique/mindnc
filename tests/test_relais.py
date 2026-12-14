@@ -5,12 +5,14 @@ from pbkb.matrixbot import RELAY_UNKNOWN, Brain, Incoming, UserResolver, render
 BOT = "@atlas:pbcannes.org"
 IA = "@assistant:pbcannes.org"
 JEAN, MARIE = "@jean:pbcannes.org", "@marie:pbcannes.org"
+PISTES: list[bool] = []
 GROUPS = {"jean": ["kb-tous", "kb-securite"], "marie": ["kb-tous"]}
 
 
 def brain(asked, max_per_hour=3):
-    def ask(q, g, uid=None, notify=None):
+    def ask(q, g, uid=None, notify=None, pistes=False):
         asked.append((q, list(g), uid, getattr(g, "members", None)))
+        PISTES.append(pistes)
         return "réponse [1]"
 
     return Brain(BOT, ["Atlas"], UserResolver("pbcannes.org"), lambda uid: GROUPS[uid], ask,
@@ -123,3 +125,9 @@ def test_personne_normale_inchangee():
     asked = []
     m = Incoming("!r:pbcannes.org", "$e", JEAN, "Atlas, hauteur ?", False, [], None, members=[JEAN, BOT])
     assert brain(asked).reply(m) == "réponse [1]" and asked[-1][2] == "jean"
+
+
+def test_relais_en_mode_pistes():
+    asked = []
+    brain(asked).reply(relay(event="$p"))
+    assert PISTES[-1] is True

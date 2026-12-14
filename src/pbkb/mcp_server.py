@@ -255,10 +255,13 @@ def build_mcp(services: Services | None = None) -> MCPServer:
         ], svc.s.mcp_max_chars)
 
     @mcp.tool()
-    def ask(question: str, ctx: Context) -> str:
+    def ask(question: str, ctx: Context, pistes: bool = False) -> str:
         """Pose une question ; la réponse est rédigée par le modèle local à partir des seuls
-        documents autorisés, avec citations [n] et liste des sources."""
-        return markdown_sources(svc.ask(question, svc.acl().effective(caller_groups(svc, ctx))).text)
+        documents autorisés, avec citations [n] et liste des sources. pistes=true : en plus de la
+        réponse exacte, une partie « Pistes approchantes (à vérifier) » avec des éléments proches
+        (cas voisins, documents comparables), sourcés, pour nourrir une réflexion."""
+        return markdown_sources(svc.ask(question, svc.acl().effective(caller_groups(svc, ctx)),
+                                        pistes=pistes).text)
 
     @mcp.tool()
     def list_contradictions(ctx: Context) -> list[dict]:
