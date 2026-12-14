@@ -45,6 +45,8 @@ HELP_MEMORY = ("\n\nMémoire : je retiens ce que vous me dites de vous (rôle, s
                "« n'apprends plus » pour arrêter l'apprentissage, « nouveau sujet » pour changer de conversation. "
                "Votre note n'est partagée qu'avec vous dans Nextcloud, où vous pouvez la corriger.")
 REFUSED = "Désolé, je ne réponds qu'aux comptes du Palm Beach."
+RELAY_UNKNOWN = ("Je ne réponds à un autre assistant que dans un salon, pour la question d'une personne du "
+                 "Palm Beach : je ne sais pas pour qui est cette demande.")
 INDEX_STATUS_RE = re.compile(r"^\s*(?:[ée]tat|statut|avancement)\s+(?:de\s+(?:l['’]\s*|la\s+)?)?(?:index(?:ation)?|base)\b.*$"
                              r"|^\s*(?:index|indexation)\s*\??\s*$", re.I)
 ERROR = "Une erreur technique m'empêche de répondre pour le moment. L'incident a été enregistré : réessayez plus tard."
@@ -75,6 +77,10 @@ class Incoming:
     # chacun d'eux. None = inconnus (seuls les droits du demandeur s'appliquent).
     members: list[str] | None = None
     member_names: dict[str, str] = field(default_factory=dict)  # nom affiché de chaque membre
+    reply_to: str | None = None  # événement cité (m.in_reply_to)
+    # Question relayée par un bot (PBKB_MATRIX_RELAY_BOTS) : auteur du message d'origine (racine du fil
+    # ou message cité), relevé par le client Matrix. None = inconnu.
+    requester: str | None = None
 
 
 class UserResolver:
@@ -161,7 +167,7 @@ class Brain:
                  groups_for_user: Callable[[str], list[str]],
                  ask: Callable[..., str], memory=None, index_status: Callable[[list[str]], str] | None = None,
                  alert: Callable[[str, str], None] | None = None, ignored_members: list[str] = (),
-                 groups_ttl: float = 300):
+                 groups_ttl: float = 300, relay_bots: list[str] = (), relay_max_per_hour: int = 3):
         self.bot_id, self.bot_names, self.resolver = bot_id, bot_names, resolver
         self.ignored_members = set(ignored_members)  # autres bots, comptes techniques sans droits
         self.groups_ttl = groups_ttl
@@ -169,6 +175,9 @@ class Brain:
         self.groups_for_user, self.ask, self.memory = groups_for_user, ask, memory
         self.index_status = index_status
         self.alert = alert  # alert(clé, texte) : alerte d'exploitation (salon de supervision)
+        self.relay_bots = set(relay_bots)
+        self.relay_max_per_hour = relay_max_per_hour
+        self._relays: dict[str, list[float]] = {}  # fil → heures des derniers relais (anti-boucle)
 
     def reply(self, msg: Incoming, notify: Callable[[str], None] | None = None) -> str | None:
         if msg.sender == self.bot_id:
@@ -176,6 +185,8 @@ class Brain:
         question = addressed_text(msg, self.bot_id, self.bot_names)
         if question is None:
             return None
+        if msg.sender in self.relay_bots:
+            return self._relay(msg, question, notify)
         uid = self.resolver.uid(msg.sender)
         if uid is None:
             return REFUSED
@@ -220,6 +231,39 @@ class Brain:
             return text
         except Exception as e:
             log.exception("échec de la réponse à %s", msg.event_id)
+            return self._error_reply(e, msg)
+
+    def is_relay_bot(self, mxid: str) -> bool:
+        return mxid in self.relay_bots
+
+    def _relay(self, msg: Incoming, question: str, notify) -> str | None:
+        """Question posée par un autre bot pour la personne qui l'a sollicité. Toujours dans un salon :
+        les documents sont ceux que tous ses membres peuvent lire (demandeur compris), jamais plus ; pas
+        de mémoire ; un nombre limité de relais par fil, pour qu'aucune boucle entre bots ne s'installe."""
+        if msg.is_direct or msg.members is None:
+            return None  # conversation privée avec un bot : personne pour qui répondre
+        key = f"{msg.room_id}|{msg.thread_root or msg.reply_to or msg.event_id}"
+        now = time.monotonic()
+        recent = [t for t in self._relays.get(key, []) if now - t < 3600]
+        if len(recent) >= self.relay_max_per_hour:
+            log.warning("relais de %s ignoré : %d relais dans ce fil depuis une heure", msg.sender, len(recent))
+            return None
+        self._relays[key] = recent + [now]
+        who = msg.requester
+        bad = (not who or who == self.bot_id or who in self.relay_bots or who in self.ignored_members
+               or who not in msg.members)
+        uid = None if bad else self.resolver.uid(who)
+        if uid is None:
+            log.warning("relais de %s refusé : demandeur inconnu (%s)", msg.sender, who)
+            return RELAY_UNKNOWN
+        if not question or question.lower() in {"aide", "help", "?", "bonjour"}:
+            return None
+        try:
+            groups = self._audience(msg, self.groups_for_user(uid))
+            log.info("question relayée par %s pour %s (%s, groupes %s)", msg.sender, who, uid, groups)
+            return self.ask(question, groups, uid, notify)
+        except Exception as e:
+            log.exception("échec de la réponse relayée %s", msg.event_id)
             return self._error_reply(e, msg)
 
     def _error_reply(self, e: Exception, msg: Incoming) -> str:
@@ -389,6 +433,7 @@ class MatrixBot:
         return Incoming(room_id=room.room_id, event_id=event.event_id, sender=event.sender,
                         body=event.body or "", is_direct=room.member_count <= 2, mentions=list(mentions),
                         thread_root=rel.get("event_id") if rel.get("rel_type") == "m.thread" else None,
+                        reply_to=(rel.get("m.in_reply_to") or {}).get("event_id"),
                         room_name=getattr(room, "display_name", "") or "",
                         members=list(getattr(room, "users", {}) or {}) + list(getattr(room, "invited_users", {}) or {}),
                         member_names={m: getattr(u, "display_name", "") or "" for m, u in
@@ -432,6 +477,20 @@ class MatrixBot:
             current = parent
         return out
 
+    async def origin_sender(self, room_id: str, event_id: str | None) -> str | None:
+        """Auteur d'un événement (racine du fil ou message cité) ; l'expéditeur est lisible même si le
+        contenu est chiffré. None si absent ou illisible."""
+        if not event_id:
+            return None
+        from nio import RoomGetEventResponse
+
+        try:
+            r = await self.client.room_get_event(room_id, event_id)
+        except Exception as e:
+            log.warning("message d'origine %s illisible : %s", event_id, e)
+            return None
+        return getattr(r.event, "sender", None) if isinstance(r, RoomGetEventResponse) else None
+
     async def _send(self, room_id: str, content: dict) -> None:
         await self.client.room_send(room_id, "m.room.message", content, ignore_unverified_devices=True)
 
@@ -439,7 +498,9 @@ class MatrixBot:
         msg = self._incoming(room, event)
         if msg.sender == self.client.user_id or addressed_text(msg, self.brain.bot_id, self.brain.bot_names) is None:
             return
-        if not msg.is_direct and self.brain.memory is not None:
+        if self.brain.is_relay_bot(msg.sender):
+            msg.requester = await self.origin_sender(room.room_id, msg.thread_root or msg.reply_to)
+        elif not msg.is_direct and self.brain.memory is not None:
             msg.spaces = await self.spaces_of(room.room_id)
         await self.client.room_typing(room.room_id, True, timeout=120_000)
         loop = asyncio.get_running_loop()
@@ -567,7 +628,9 @@ def run_bot(services) -> None:
                   resolver, services.groups_for_user,
                   lambda q, g, uid, notify, user_context="": services.ask(q, g, uid, notify, user_context).text,
                   memory=services.memory, index_status=services.index_status,
-                  ignored_members=[m.strip() for m in s.matrix_room_ignored_members.split(",") if m.strip()])
+                  ignored_members=[m.strip() for m in s.matrix_room_ignored_members.split(",") if m.strip()],
+                  relay_bots=[m.strip() for m in s.matrix_relay_bots.split(",") if m.strip()],
+                  relay_max_per_hour=s.matrix_relay_max_per_hour)
     bot = MatrixBot(s.matrix_homeserver, s.matrix_user_id, s.matrix_password, s.matrix_store_path,
                     brain, allowed_inviter_server=s.matrix_server_name, access_token=s.matrix_access_token,
                     summary_room=s.summary_room, summary_dir=s.summary_dir, alert_room=s.alert_room,
