@@ -112,6 +112,24 @@ Le pont WhatsApp du chat (mautrix-whatsapp, numéro dédié relié par `@nextclo
 
 Les réponses d'Atlas (extraits de documents compris) partent alors dans WhatsApp, sur le téléphone de la personne.
 
+## Questions relayées par un autre assistant (optionnel)
+
+Un assistant généraliste présent dans le même salon (par exemple l'« Assistant IA », baibot, `@assistant:matrix.pbcannes.org`) peut demander à Atlas une information des documents pour la personne qui l'a sollicité :
+
+```
+PBKB_MATRIX_RELAY_BOTS=@assistant:matrix.pbcannes.org
+PBKB_MATRIX_RELAY_MAX_PER_HOUR=3
+```
+
+(le même compte reste dans `PBKB_MATRIX_ROOM_IGNORED_MEMBERS`). Le bot écrit « Atlas, … » dans le fil (ou en réponse) ouvert par une personne ; Atlas répond dans ce fil :
+
+- **droits** : ceux de la personne qui a écrit le message d'origine (racine du fil ou message cité), limités comme toujours aux documents que tous les membres du salon peuvent lire ;
+- **refus** : en conversation privée avec le bot (Atlas ne répond pas), ou si l'auteur du message d'origine est inconnu, absent du salon ou lui-même un bot ;
+- **anti-boucle** : au plus `PBKB_MATRIX_RELAY_MAX_PER_HOUR` relais par fil et par heure, les suivants sont ignorés ;
+- pas de mémoire (ni personnelle ni de salon) pour ces questions.
+
+La réponse d'Atlas mentionne le bot : baibot la reprend alors dans le fil (sa consigne doit lui dire de n'interroger Atlas qu'une fois par demande).
+
 ## Mémoire par utilisateur (optionnelle)
 
 `PBKB_MEMORY_ENABLED=true` donne à Atlas une mémoire **par personne** :

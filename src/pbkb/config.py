@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     # Dans un salon, Atlas n'utilise que les documents lisibles par TOUS ses membres. Comptes à ne pas
     # compter (autres bots, comptes techniques), séparés par des virgules ; un membre inconnu n'a droit à rien.
     matrix_room_ignored_members: str = ""
+    # Bots autorisés à poser une question à Atlas pour une personne (ex. l'Assistant IA), séparés par
+    # des virgules. Seulement dans un salon, en réponse au message d'une personne connue : Atlas répond
+    # avec les droits de cette personne, limités comme toujours à ce que tous les membres peuvent lire.
+    matrix_relay_bots: str = ""
+    matrix_relay_max_per_hour: int = 3  # relais au plus par fil (ou par message d'origine) et par heure
     matrix_display_name: str = "Atlas"  # nom affiché dans Element, appliqué au démarrage (vide = inchangé)
     matrix_user_map_file: str = "config/matrix_users.yaml"  # exceptions @mxid → uid Nextcloud
 
