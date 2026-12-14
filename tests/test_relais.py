@@ -1,6 +1,6 @@
 """Questions posées à Atlas par un autre bot (l'Assistant IA) pour une personne du salon."""
 
-from pbkb.matrixbot import RELAY_UNKNOWN, Brain, Incoming, UserResolver, render
+from pbkb.matrixbot import RELAY_UNKNOWN, Brain, Folded, Incoming, UserResolver, fold, render
 
 BOT = "@atlas:pbcannes.org"
 IA = "@assistant:pbcannes.org"
@@ -28,7 +28,7 @@ def relay(body="Atlas, référence de la baie B2 ?", requester=JEAN, members=(JE
 
 def test_relais_avec_les_droits_du_demandeur():
     asked = []
-    assert brain(asked).reply(relay()) == "réponse [1]"
+    assert "réponse [1]" in brain(asked).reply(relay())
     q, groups, uid, members = asked[-1]
     assert q == "référence de la baie B2 ?" and uid == "jean" and groups == ["kb-tous", "kb-securite"]
 
@@ -131,3 +131,25 @@ def test_relais_en_mode_pistes():
     asked = []
     brain(asked).reply(relay(event="$p"))
     assert PISTES[-1] is True
+
+
+def test_reponse_relayee_repliee():
+    text = ("En bref : pas de référence pour la baie scéno ; 2 pistes.\n\n**Réponse exacte**\nIntrouvable.\n\n"
+            "**Pistes approchantes (à vérifier)**\n– PV de recette [1]\n\n**Sources**\n[1] PV — https://nc/f/1")
+    f = fold(text)
+    assert f.brief == "pas de référence pour la baie scéno ; 2 pistes." and "En bref" not in f.rest
+    c = render(f, relay())
+    assert c["body"].startswith("Atlas — en bref : pas de référence") and "https://nc/f/1" in c["body"]
+    assert "<details><summary>Détail et sources</summary>" in c["formatted_body"]
+    assert c["formatted_body"].index("en bref") < c["formatted_body"].index("<details>")
+
+
+def test_repli_sans_ligne_en_bref():
+    f = fold("Je ne trouve pas cette information. Détails : rien [1].")
+    assert f.brief == "Je ne trouve pas cette information." and f.rest.startswith("Je ne trouve")
+    assert isinstance(brain([]).reply(relay(event="$z")), Folded)
+
+
+def test_reponse_directe_non_repliee():
+    c = render("réponse simple", relay())
+    assert "<details>" not in c["formatted_body"]

@@ -45,8 +45,9 @@ LOCAL_ESCALATION = (f"\n10. Si la question demande une analyse, une comparaison 
 
 PISTES = """
 
-MODE « PISTES » : la personne cherche aussi des éléments proches pour nourrir sa réflexion. Ta réponse a
-TOUJOURS deux parties, avec ces titres exacts :
+MODE « PISTES » : la personne cherche aussi des éléments proches pour nourrir sa réflexion. Commence
+TOUJOURS par une seule ligne « En bref : <une phrase de 25 mots au plus : trouvé ou non, et le nombre de
+pistes> », puis ta réponse en deux parties, avec ces titres exacts :
 
 **Réponse exacte**
 Ce que les extraits disent précisément sur la question, avec sources (règles 1 à 9). Si rien ne répond

@@ -143,13 +143,48 @@ def addressed_text(msg: Incoming, bot_id: str, bot_names: list[str]) -> str | No
     return re.sub(pattern, "", body, flags=re.I).strip()
 
 
+class Folded(str):
+    """Réponse affichée repliée : une phrase « En bref » visible, le reste dans un bloc à déplier
+    (Element). Le texte complet reste dans `body` (lu par l'Assistant IA, et par WhatsApp qui coupe
+    lui-même les longs messages)."""
+
+    brief: str = ""
+    rest: str = ""
+
+
+_BRIEF_RE = re.compile(r"^\s*(?:\*\*|_)?\s*en\s+bref\s*(?:\*\*|_)?\s*[:：]\s*(?:\*\*)?\s*(.+?)\s*$", re.I | re.M)
+
+
+def fold(text: str) -> Folded:
+    """Sépare la ligne « En bref : … » du reste ; sans elle, prend la première phrase du texte."""
+    m = _BRIEF_RE.search(text)
+    if m and m.start() < 400:  # tout en tête (après un éventuel « Compris : … »)
+        brief, rest = m.group(1).strip(" *_"), (text[:m.start()] + text[m.end():]).strip()
+    else:
+        first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+        s = re.match(r"(.{1,220}?[.!?])(?:\s|$)", first)
+        brief, rest = (s.group(1) if s else first[:220]), text
+    out = Folded(f"Atlas — en bref : {brief}\n\n{rest}")
+    out.brief, out.rest = brief, rest
+    return out
+
+
+def _html(text: str) -> str:
+    return md.markdown(html.escape(text, quote=False), extensions=["nl2br", "sane_lists"])
+
+
 def render(text: str, reply_to: Incoming | None = None) -> dict:
     """Contenu m.room.message en Markdown → HTML, en réponse au message reçu (si fourni)."""
+    if isinstance(text, Folded) and text.rest:
+        formatted = (f"<p><strong>Atlas — en bref :</strong> {html.escape(text.brief, quote=False)}</p>"
+                     f"<details><summary>Détail et sources</summary>{_html(text.rest)}</details>")
+    else:
+        formatted = _html(text)
     content = {
         "msgtype": "m.text",
-        "body": text,
+        "body": str(text),
         "format": "org.matrix.custom.html",
-        "formatted_body": md.markdown(html.escape(text, quote=False), extensions=["nl2br", "sane_lists"]),
+        "formatted_body": formatted,
     }
     if reply_to is None:
         return content
@@ -303,7 +338,8 @@ class Brain:
         try:
             groups = self._audience(msg, self.groups_for_user(uid))
             log.info("question relayée par %s pour %s (%s, groupes %s)", msg.sender, who, uid, groups)
-            return self.ask(question, groups, uid, notify, pistes=True)  # l'Assistant IA nourrit une réflexion
+            text = self.ask(question, groups, uid, notify, pistes=True)  # l'Assistant IA nourrit une réflexion
+            return fold(text) if text else text
         except Exception as e:
             log.exception("échec de la réponse relayée %s", msg.event_id)
             return self._error_reply(e, msg)

@@ -138,6 +138,7 @@ Pour nourrir une réflexion, Atlas peut ajouter à sa réponse une partie **« P
 - **Quand** : automatiquement pour les questions relayées par l'Assistant IA ; en direct avec « Atlas, pistes : … » ; par le serveur MCP avec `ask(question, pistes=true)`. Sinon Atlas reste strict.
 - **Recherche** : élargie (au moins 4 reformulations, sujets voisins) et diversifiée (2 extraits au plus par document), pour qu'un seul gros document ne remplisse pas tout.
 - **Volume** : au plus `PBKB_PISTES_MAX` pistes (5 par défaut), les plus utiles d'abord.
+- **Affichage court pour l'Assistant IA** : une réponse relayée commence par « Atlas — en bref : … » ; dans Element, le détail (réponse exacte, pistes, sources) est dans un bloc « Détail et sources » à déplier ; WhatsApp n'a pas de bloc repliable mais coupe lui-même les longs messages (« Lire la suite »). Le texte complet reste transmis à l'Assistant IA.
 - **Garde-fous** : la réponse exacte reste séparée ; aucune valeur (référence, IP, puissance, cote, prix, date) n'est déduite d'un cas voisin ; droits inchangés (dans un salon, documents lisibles par tous les membres).
 
 ## Mémoire par utilisateur (optionnelle)
