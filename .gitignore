@@ -9,3 +9,4 @@ data/
 *.egg-info/
 config/matrix_users.yaml
 config/matrix_users.synapse.yaml
+config/matrix_users.whatsapp.yaml

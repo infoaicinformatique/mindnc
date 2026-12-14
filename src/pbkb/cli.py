@@ -420,6 +420,30 @@ def cmd_night() -> None:
         time.sleep(max(60, (b - dt.datetime.now(tz)).total_seconds()))
 
 
+def cmd_whatsapp_comptes(lid_map_file: str, prefixe: str) -> int:
+    """Écrit sur la sortie standard la correspondance fantômes WhatsApp → comptes Nextcloud
+    (YAML pour config/matrix_users.whatsapp.yaml) ; le bilan va sur la sortie d'erreur."""
+    from .nextcloud import NextcloudClient
+    from .whatsapp import build_map, load_lid_map, render_yaml
+
+    s = get_settings()
+    text = sys.stdin.read() if lid_map_file in ("", "-") else open(lid_map_file, encoding="utf-8").read()
+    lid_map = load_lid_map(text)
+    phones = NextcloudClient(s).phone_index()
+    mapping, report = build_map(lid_map, phones, s.matrix_server_name, prefixe)
+    n_lid = sum(1 for k in mapping if k.startswith(f"@{prefixe}lid-"))
+    print(f"{len(phones)} numéro(s) dans les fiches Nextcloud, {len(lid_map)} identifiant(s) WhatsApp (LID) "
+          f"dans le pont ; {len(mapping)} correspondance(s), dont {n_lid} par LID.", file=sys.stderr)
+    if report["ambigus"]:
+        print(f"Numéros portés par plusieurs comptes (ignorés) : {', '.join(report['ambigus'])}", file=sys.stderr)
+    if not mapping:
+        print("Aucune correspondance : fichier non écrit. Le téléphone est-il renseigné dans les fiches "
+              "Nextcloud (attribut téléphone de l'annuaire) ?", file=sys.stderr)
+        return 1
+    sys.stdout.write(render_yaml(mapping))
+    return 0
+
+
 def cmd_retours(jours: int, fichier: str, modele: str | None, deposer: bool) -> int:
     """Rapport des 👍/👎 d'Open WebUI sur les `jours` derniers jours."""
     from .models import tls_verify
@@ -627,6 +651,10 @@ def main(argv: list[str] | None = None) -> None:
     rt.add_argument("--fichier", default="", help="export JSON d'Open WebUI (sinon lu par l'API)")
     rt.add_argument("--modele", default=None, help="filtre sur l'identifiant du modèle (défaut : réglage)")
     rt.add_argument("--deposer", action="store_true", help="déposer aussi le rapport dans Nextcloud")
+    wa = sub.add_parser("whatsapp-comptes", help="correspondance fantômes WhatsApp du pont → comptes Nextcloud "
+                                                 "(YAML sur la sortie standard)")
+    wa.add_argument("--lid-map", default="-", help="JSON LID → numéro relevé dans la base du pont (- = entrée standard)")
+    wa.add_argument("--prefixe", default="whatsapp_", help="début des comptes fantômes du pont (username_template)")
     args = p.parse_args(argv)
 
     if args.cmd == "serve":
@@ -692,6 +720,8 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit(cmd_media_test(args.path, args.images))
     elif args.cmd == "retours":
         sys.exit(cmd_retours(args.jours, args.fichier, args.modele, args.deposer))
+    elif args.cmd == "whatsapp-comptes":
+        sys.exit(cmd_whatsapp_comptes(args.lid_map, args.prefixe))
     elif args.cmd == "contradictions":
         import json as _json
 

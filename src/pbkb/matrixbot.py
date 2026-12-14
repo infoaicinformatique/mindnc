@@ -83,13 +83,16 @@ class UserResolver:
     Ordre : exceptions manuelles (map_file), puis correspondances relevées dans Synapse
     (même nom avec le suffixe .synapse.yaml, écrit par deploy/sync-matrix-users.sh : le
     « sub » OIDC de chaque compte créé par la connexion Nextcloud, c'est-à-dire l'identifiant
-    interne Nextcloud, objectGUID pour les comptes AD), puis la partie locale du compte Matrix.
+    interne Nextcloud, objectGUID pour les comptes AD), puis les comptes WhatsApp du pont
+    (suffixe .whatsapp.yaml, écrit par deploy/sync-whatsapp-users.sh), puis la partie locale du
+    compte Matrix.
     """
 
     def __init__(self, server_name: str, map_file: str | None = None):
         self.server_name = server_name
         self.map_file = Path(map_file) if map_file else None
         self.synced_file = self.map_file.with_suffix(".synapse.yaml") if self.map_file else None
+        self.whatsapp_file = self.map_file.with_suffix(".whatsapp.yaml") if self.map_file else None
         self._cache: dict[Path, tuple[float, dict[str, str]]] = {}
 
     def _load(self, f: Path | None) -> dict[str, str]:
@@ -104,7 +107,7 @@ class UserResolver:
         return data
 
     def _overrides(self) -> dict[str, str]:
-        return {**self._load(self.synced_file), **self._load(self.map_file)}
+        return {**self._load(self.whatsapp_file), **self._load(self.synced_file), **self._load(self.map_file)}
 
     def uid(self, mxid: str) -> str | None:
         over = self._overrides()
