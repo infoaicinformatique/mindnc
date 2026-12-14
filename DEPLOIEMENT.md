@@ -96,6 +96,21 @@ Avec un annuaire AD, l'identifiant interne Nextcloud est l'objectGUID (`occ ldap
   ```
   Les entrées de `config/matrix_users.yaml` restent prioritaires.
 
+## Atlas depuis WhatsApp
+
+Le pont WhatsApp du chat (mautrix-whatsapp, numéro dédié relié par `@nextcloud-sync`) fait apparaître chaque contact WhatsApp sous un compte « fantôme » : `@whatsapp_<numéro>` ou, le plus souvent, `@whatsapp_lid-<identifiant>`. Sans correspondance, Atlas ne lui reconnaît aucun droit. Pour qu'une personne interroge Atlas depuis son WhatsApp, avec ses droits :
+
+1. **Téléphone dans l'annuaire** : le portable de chaque personne doit figurer sur sa fiche Nextcloud (champ « Téléphone »), de préférence alimenté par l'AD (attribut `mobile` relié dans la configuration LDAP de Nextcloud), donc non modifiable par l'utilisateur.
+2. **Correspondance automatique** : `deploy/sync-whatsapp-users.sh` lit dans la base du pont (lecture seule, table `whatsmeow_lid_map`) le numéro vérifié par WhatsApp derrière chaque identifiant, le compare aux téléphones des fiches et écrit `config/matrix_users.whatsapp.yaml`, relu sans redémarrage. Un numéro porté par plusieurs comptes n'est relié à personne. La base du pont se trouve avec `docker exec pbcan-chat-whatsapp-1 grep -A3 "^database:" /data/config.yaml`. Chaque nuit :
+   ```bash
+   echo '15 6 * * * root cd /opt/docker/mindnc && WA_DB_CONTAINER=pbcan-chat-postgres-1 WA_DB_NAME=<base du pont> deploy/sync-whatsapp-users.sh >/dev/null' | sudo tee /etc/cron.d/mindnc-whatsapp-users
+   ```
+   Les entrées de `config/matrix_users.yaml` et de `matrix_users.synapse.yaml` restent prioritaires.
+3. **Comptes techniques ignorés** dans `PBKB_MATRIX_ROOM_IGNORED_MEMBERS` : `@nextcloud-sync`, `@nextcloud-bot`, `@whatsappbot` et le fantôme du numéro dédié. Sinon Atlas les compte comme membres sans droits et n'utilise aucun document.
+4. **Un groupe WhatsApp privé par personne** (la personne seule + le numéro dédié), où l'on invite Atlas. Ne jamais y ajouter d'autres personnes : tout le groupe lirait les réponses.
+
+Les réponses d'Atlas (extraits de documents compris) partent alors dans WhatsApp, sur le téléphone de la personne.
+
 ## Mémoire par utilisateur (optionnelle)
 
 `PBKB_MEMORY_ENABLED=true` donne à Atlas une mémoire **par personne** :

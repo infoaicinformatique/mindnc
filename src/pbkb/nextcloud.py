@@ -193,6 +193,27 @@ class NextcloudClient:
         self._email_index_cache = (now, index)
         return index
 
+    def phone_index(self, page: int = 500) -> dict[str, list[str]]:
+        """Numéro de téléphone (chiffres, indicatif compris : 33612345678) -> comptes, pour tous les
+        comptes visibles par le compte admin/sous-admin (champ « phone » de la fiche Nextcloud,
+        alimenté par l'annuaire AD si l'attribut téléphone y est relié). Sans cache."""
+        from .whatsapp import normalize_phone
+
+        index: dict[str, list[str]] = {}
+        offset = 0
+        while True:
+            users = self._ocs("users/details", search="", limit=page, offset=offset).get("users") or {}
+            items = users.items() if isinstance(users, dict) else []
+            for uid, d in items:
+                d = d or {}
+                phone = normalize_phone(str(d.get("phone") or ""))
+                if phone:
+                    index.setdefault(phone, []).append(str(d.get("id") or uid))
+            if len(users) < page:
+                break
+            offset += page
+        return index
+
     def user_by_email(self, email: str, ttl: float = 300) -> str | None:
         """Identifiant du compte Nextcloud dont l'adresse e-mail est exactement `email` (sans tenir
         compte de la casse), ou None : aucun compte, ou plusieurs comptes avec cette adresse.
