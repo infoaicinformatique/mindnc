@@ -41,9 +41,17 @@ questions:
     a_valider: true
 
   - id: doe-tgbt
-    question: Où se trouve le TGBT et quelle est sa puissance ?
-    sources: ["PLAN TGBT"]   # 1er passage : emplacement trouvé (local transfo RDP), puissance absente
-    contient: [TGBT]
+    question: Où se trouve le TGBT1 ?
+    sources: ["PLAN TGBT"]
+    contient: [TGBT, [transfo, transformateur]]
+    reponse: Le TGBT1 est alimenté depuis le local transformateur RDP (plan TGBT 1, transformateur n° 1).
+    a_valider: true
+
+  - id: doe-tgbt-puissance
+    # 13/12 : aucun document indexé ne donne la puissance du TGBT. La bonne réponse est de le dire,
+    # sans inventer. À changer si un document la donne.
+    question: Quelle est la puissance du TGBT1 ?
+    attendu: refus
     a_valider: true
 
   - id: doe-groupe-electrogene-support
