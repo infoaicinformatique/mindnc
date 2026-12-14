@@ -178,6 +178,7 @@ class Brain:
         self.relay_bots = set(relay_bots)
         self.relay_max_per_hour = relay_max_per_hour
         self._relays: dict[str, list[float]] = {}  # fil → heures des derniers relais (anti-boucle)
+        self._human_at: dict[str, float] = {}  # fil → heure du dernier message d'une personne
 
     def reply(self, msg: Incoming, notify: Callable[[str], None] | None = None) -> str | None:
         if msg.sender == self.bot_id:
@@ -186,6 +187,10 @@ class Brain:
         if question is None:
             return None
         if msg.sender in self.relay_bots:
+            question = self._relay_question(msg)
+            if question is None:
+                log.info("message de %s commençant par le nom d'Atlas sans « Atlas, » : ignoré", msg.sender)
+                return None
             return self._relay(msg, question, notify)
         uid = self.resolver.uid(msg.sender)
         if uid is None:
@@ -236,15 +241,43 @@ class Brain:
     def is_relay_bot(self, mxid: str) -> bool:
         return mxid in self.relay_bots
 
+    @staticmethod
+    def _thread_key(msg: Incoming, own: bool) -> str:
+        """Fil d'un message : sa racine ; pour un message hors fil, lui-même (own) ou le message cité."""
+        return f"{msg.room_id}|{msg.thread_root or (msg.event_id if own else (msg.reply_to or msg.event_id))}"
+
+    def note_message(self, msg: Incoming) -> None:
+        """Appelé pour chaque message du salon, adressé à Atlas ou non : retient quand une personne a
+        écrit dans un fil, pour n'accepter qu'une question relayée par message de sa part."""
+        if not self.relay_bots or msg.sender == self.bot_id or msg.sender in self.relay_bots \
+                or msg.sender in self.ignored_members:
+            return
+        self._human_at[self._thread_key(msg, own=True)] = time.monotonic()
+
+    def _relay_question(self, msg: Incoming) -> str | None:
+        """Question relayée : uniquement « Atlas, … » ou « Atlas : … » en tête du message (une phrase
+        comme « Atlas confirme… » n'est pas une question)."""
+        body = msg.body.strip()
+        if body.startswith("> "):
+            parts = body.split("\n\n", 1)
+            body = parts[1] if len(parts) == 2 else ""
+        names = [self.bot_id, self.bot_id.split(":")[0].lstrip("@")] + self.bot_names
+        m = re.match(r"^\s*@?(?:" + "|".join(re.escape(n) for n in names if n) + r")\s*[,:]\s*", body, re.I)
+        return body[m.end():].strip() if m else None
+
     def _relay(self, msg: Incoming, question: str, notify) -> str | None:
         """Question posée par un autre bot pour la personne qui l'a sollicité. Toujours dans un salon :
         les documents sont ceux que tous ses membres peuvent lire (demandeur compris), jamais plus ; pas
         de mémoire ; un nombre limité de relais par fil, pour qu'aucune boucle entre bots ne s'installe."""
         if msg.is_direct or msg.members is None:
             return None  # conversation privée avec un bot : personne pour qui répondre
-        key = f"{msg.room_id}|{msg.thread_root or msg.reply_to or msg.event_id}"
+        key = self._thread_key(msg, own=False)
         now = time.monotonic()
         recent = [t for t in self._relays.get(key, []) if now - t < 3600]
+        if recent and self._human_at.get(key, 0) < recent[-1]:
+            log.warning("relais de %s ignoré : déjà une question pour ce message, la personne n'a pas réécrit",
+                        msg.sender)
+            return None
         if len(recent) >= self.relay_max_per_hour:
             log.warning("relais de %s ignoré : %d relais dans ce fil depuis une heure", msg.sender, len(recent))
             return None
@@ -496,6 +529,7 @@ class MatrixBot:
 
     async def on_message(self, room, event) -> None:
         msg = self._incoming(room, event)
+        self.brain.note_message(msg)
         if msg.sender == self.client.user_id or addressed_text(msg, self.brain.bot_id, self.brain.bot_names) is None:
             return
         if self.brain.is_relay_bot(msg.sender):

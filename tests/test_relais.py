@@ -58,13 +58,60 @@ def test_relais_jamais_en_prive():
     assert asked == []
 
 
-def test_relais_anti_boucle_par_fil():
+def human(thread="$racine", event="$h"):
+    return Incoming("!r:pbcannes.org", event, JEAN, "!ia autre chose", False, [], thread, members=[JEAN, IA, BOT])
+
+
+def test_une_seule_question_par_message_de_la_personne():
     asked = []
-    b = brain(asked, max_per_hour=2)
-    assert b.reply(relay(event="$1")) and b.reply(relay(event="$2"))
-    assert b.reply(relay(event="$3")) is None  # 3e relais dans le même fil
+    b = brain(asked)
+    assert b.reply(relay(event="$1"))
+    assert b.reply(relay(event="$2")) is None  # relance sans nouveau message de la personne
+    b.note_message(human(event="$h1"))
+    assert b.reply(relay(event="$3"))  # la personne a réécrit dans le fil
     assert b.reply(relay(thread="$autre", event="$4"))  # autre fil : compteur séparé
     assert len(asked) == 3
+
+
+def test_relais_anti_boucle_par_heure():
+    asked = []
+    b = brain(asked, max_per_hour=2)
+    for i in range(3):
+        b.note_message(human(event=f"$h{i}"))
+        b.reply(relay(event=f"$r{i}"))
+    assert len(asked) == 2
+
+
+def test_relais_hors_fil_en_reponse():
+    asked = []
+    b = brain(asked)
+    m = relay(thread=None, event="$r")
+    m.reply_to = "$question"
+    assert b.reply(m)
+    m2 = relay(thread=None, event="$r3")
+    m2.reply_to = "$question"
+    assert b.reply(m2) is None  # même message d'origine
+    b.note_message(Incoming("!r:pbcannes.org", "$question2", JEAN, "x", False, [], None, members=[JEAN]))
+    m3 = relay(thread=None, event="$r4")
+    m3.reply_to = "$question2"
+    assert b.reply(m3)
+
+
+def test_phrase_commencant_par_atlas_ignoree():
+    asked = []
+    b = brain(asked)
+    assert b.reply(relay(body="Atlas confirme ne pas trouver le fournisseur.")) is None
+    assert b.reply(relay(body="Atlas : quelle est la référence de la baie ?", event="$x"))
+    assert asked[-1][0] == "quelle est la référence de la baie ?"
+
+
+def test_bots_ne_comptent_pas_comme_personne():
+    asked = []
+    b = brain(asked)
+    assert b.reply(relay(event="$1"))
+    b.note_message(Incoming("!r:pbcannes.org", "$a", BOT, "réponse", False, [], "$racine", members=[]))
+    b.note_message(Incoming("!r:pbcannes.org", "$i", IA, "Atlas, encore ?", False, [], "$racine", members=[]))
+    assert b.reply(relay(event="$2")) is None
 
 
 def test_reponse_dans_le_fil_et_mention_du_bot():

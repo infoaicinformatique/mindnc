@@ -125,7 +125,8 @@ PBKB_MATRIX_RELAY_MAX_PER_HOUR=3
 
 - **droits** : ceux de la personne qui a écrit le message d'origine (racine du fil ou message cité), limités comme toujours aux documents que tous les membres du salon peuvent lire ;
 - **refus** : en conversation privée avec le bot (Atlas ne répond pas), ou si l'auteur du message d'origine est inconnu, absent du salon ou lui-même un bot ;
-- **anti-boucle** : au plus `PBKB_MATRIX_RELAY_MAX_PER_HOUR` relais par fil et par heure, les suivants sont ignorés ;
+- **une seule question par message de la personne** : le message du bot doit commencer par « Atlas, » ou « Atlas : » (« Atlas confirme… » n'est pas une question) ; après un relais, Atlas ignore le bot dans ce fil tant que la personne n'a pas réécrit ;
+- **anti-boucle** : en plus, au plus `PBKB_MATRIX_RELAY_MAX_PER_HOUR` relais par fil et par heure ;
 - pas de mémoire (ni personnelle ni de salon) pour ces questions.
 
 La réponse d'Atlas mentionne le bot : baibot la reprend alors dans le fil (sa consigne doit lui dire de n'interroger Atlas qu'une fois par demande).
