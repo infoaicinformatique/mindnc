@@ -32,7 +32,9 @@ HELP = ("Bonjour, je suis Atlas, l'assistant technique du Palm Beach. Posez-moi 
         "seuls documents que tous ses membres peuvent lire ; "
         "en message privé, écrivez simplement votre question.\n\n"
         "« État de l'index » : nombre de documents que vous pouvez interroger, et indexation en cours ou terminée.\n"
-        "« Résume la base » ou « que contient le dossier … ? » : aperçu des thèmes couverts, d'après les titres.")
+        "« Résume la base » ou « que contient le dossier … ? » : aperçu des thèmes couverts, d'après les titres.\n"
+        "« pistes : … » devant une question : en plus de la réponse exacte, les éléments approchants (cas voisins, "
+        "documents comparables), sourcés et à vérifier.")
 HELP_ROOM_MEMORY = ("\n\nMémoire du salon : chaque salon (et chaque fil) a sa propre mémoire, partagée par ses "
                     "membres, et lit celle des espaces au-dessus. « retiens que… » (ou « note que… », « n'oublie pas "
                     "que… », « peux-tu te rappeler que… ») la complète, « retiens pour "
@@ -49,6 +51,7 @@ RELAY_UNKNOWN = ("Je ne réponds à un autre assistant que dans un salon, pour l
                  "Palm Beach : je ne sais pas pour qui est cette demande.")
 INDEX_STATUS_RE = re.compile(r"^\s*(?:[ée]tat|statut|avancement)\s+(?:de\s+(?:l['’]\s*|la\s+)?)?(?:index(?:ation)?|base)\b.*$"
                              r"|^\s*(?:index|indexation)\s*\??\s*$", re.I)
+PISTES_RE = re.compile(r"^\s*pistes?\s*[:,]\s*", re.I)
 ERROR = "Une erreur technique m'empêche de répondre pour le moment. L'incident a été enregistré : réessayez plus tard."
 ERROR_ALERTED = ("Une erreur technique m'empêche de répondre pour le moment. AIC Informatique a été alerté "
                  "automatiquement : réessayez plus tard.")
@@ -195,6 +198,12 @@ class Brain:
         uid = self.resolver.uid(msg.sender)
         if uid is None:
             return REFUSED
+        m = PISTES_RE.match(question)
+        if m and m.end() < len(question):  # « Atlas, pistes : … » : réponse exacte + pistes approchantes
+            kw = {"pistes": True}
+            question = question[m.end():].strip()
+        else:
+            kw = {}
         if not question or question.lower() in {"aide", "help", "?", "bonjour"}:
             if self.memory is not None and not msg.is_direct:
                 return HELP + HELP_ROOM_MEMORY
@@ -211,7 +220,7 @@ class Brain:
                 return self.index_status(groups)
             log.info("question de %s (%s, groupes %s)", msg.sender, uid, groups)
             if self.memory is None or not groups:
-                return self.ask(question, groups, uid, notify)
+                return self.ask(question, groups, uid, notify, **kw)
             mem = self.memory
             if msg.is_direct:  # message privé : mémoire personnelle (si son groupe y a droit)
                 chain = self._memory(lambda: [mem.person(msg.sender, uid)] if mem.enabled_for(groups) else None)
@@ -220,14 +229,14 @@ class Brain:
                 chain = self._memory(lambda: self._room_chain(msg))
                 conv, conv_groups = (chain[0].key if chain else ""), []
             if not chain:
-                return self.ask(question, groups, uid, notify)
+                return self.ask(question, groups, uid, notify, **kw)
             done = self._memory(lambda: (mem.command_for(chain[0], question) if msg.is_direct
                                          else mem.scoped_command(chain, question)))
             if done:
                 return done
             standalone, context = self._memory(lambda: mem.prepare_for(chain, conv, conv_groups, question),
                                                (question, ""))
-            text = self.ask(standalone, groups, uid, notify, user_context=context)
+            text = self.ask(standalone, groups, uid, notify, user_context=context, **kw)
             self._memory(lambda: mem.record_for(chain[0], conv, conv_groups, standalone))
             if hasattr(mem, "learn_for"):  # en arrière-plan, à partir du seul message adressé à Atlas
                 self._memory(lambda: mem.learn_for(chain[0], question))
@@ -294,7 +303,7 @@ class Brain:
         try:
             groups = self._audience(msg, self.groups_for_user(uid))
             log.info("question relayée par %s pour %s (%s, groupes %s)", msg.sender, who, uid, groups)
-            return self.ask(question, groups, uid, notify)
+            return self.ask(question, groups, uid, notify, pistes=True)  # l'Assistant IA nourrit une réflexion
         except Exception as e:
             log.exception("échec de la réponse relayée %s", msg.event_id)
             return self._error_reply(e, msg)
@@ -660,7 +669,8 @@ def run_bot(services) -> None:
     resolver = UserResolver(s.matrix_server_name, s.matrix_user_map_file)
     brain = Brain(s.matrix_user_id, [n.strip() for n in s.matrix_bot_names.split(",") if n.strip()],
                   resolver, services.groups_for_user,
-                  lambda q, g, uid, notify, user_context="": services.ask(q, g, uid, notify, user_context).text,
+                  lambda q, g, uid, notify, user_context="", pistes=False:
+                      services.ask(q, g, uid, notify, user_context, pistes).text,
                   memory=services.memory, index_status=services.index_status,
                   ignored_members=[m.strip() for m in s.matrix_room_ignored_members.split(",") if m.strip()],
                   relay_bots=[m.strip() for m in s.matrix_relay_bots.split(",") if m.strip()],

@@ -189,6 +189,9 @@ class Settings(BaseSettings):
     # reformulation est cherchée aussi ; les résultats sont fusionnés. 0 = une seule recherche.
     reformulations: int = 3
     multi_top_k: int = 12  # extraits gardés après fusion (au lieu de top_k)
+    # Mode « pistes » (questions de l'Assistant IA, ou « Atlas, pistes : … ») : en plus de la réponse
+    # exacte, au plus ce nombre d'éléments approchants, sourcés et signalés « à vérifier ».
+    pistes_max: int = 5
     # En dessous de ce nombre de caractères, une page PDF est considérée comme scannée.
     min_native_chars: int = 40
     ocr_dpi: int = 300

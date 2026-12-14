@@ -131,6 +131,15 @@ PBKB_MATRIX_RELAY_MAX_PER_HOUR=3
 
 La réponse d'Atlas mentionne le bot : baibot la reprend alors dans le fil (sa consigne doit lui dire de n'interroger Atlas qu'une fois par demande).
 
+## Mode « pistes » (réponse exacte + éléments approchants)
+
+Pour nourrir une réflexion, Atlas peut ajouter à sa réponse une partie **« Pistes approchantes (à vérifier) »** : des éléments proches de la question (équipement, local, lot, document, fournisseur comparables), chacun sourcé, avec ce qui le rapproche de la question et ce qui l'en distingue.
+
+- **Quand** : automatiquement pour les questions relayées par l'Assistant IA ; en direct avec « Atlas, pistes : … » ; par le serveur MCP avec `ask(question, pistes=true)`. Sinon Atlas reste strict.
+- **Recherche** : élargie (au moins 4 reformulations, sujets voisins) et diversifiée (2 extraits au plus par document), pour qu'un seul gros document ne remplisse pas tout.
+- **Volume** : au plus `PBKB_PISTES_MAX` pistes (5 par défaut), les plus utiles d'abord.
+- **Garde-fous** : la réponse exacte reste séparée ; aucune valeur (référence, IP, puissance, cote, prix, date) n'est déduite d'un cas voisin ; droits inchangés (dans un salon, documents lisibles par tous les membres).
+
 ## Mémoire par utilisateur (optionnelle)
 
 `PBKB_MEMORY_ENABLED=true` donne à Atlas une mémoire **par personne** :

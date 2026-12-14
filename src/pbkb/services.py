@@ -123,7 +123,7 @@ class Services:
         return self.acl().effective(self.nc.user_groups(uid))
 
     def ask(self, question: str, groups: list[str], uid: str | None = None, notify=None,
-            user_context: str = "") -> Answer:
+            user_context: str = "", pistes: bool = False) -> Answer:
         from .overview import is_overview, overview_answer
 
         if groups and is_overview(question):  # « résume la base / le dossier X » : catalogue, pas extraits
@@ -140,7 +140,8 @@ class Services:
         return answer(question, groups, self.store, self.embedder, self.llm, self.s.top_k,
                       facts=self.facts, claude=self.claude, uid=uid, notify=notify, user_context=user_context,
                       keywords=self.s.keyword_search, synonyms_file=self.s.synonyms_file,
-                      reformulations=self.s.reformulations, multi_k=self.s.multi_top_k)
+                      reformulations=self.s.reformulations, multi_k=self.s.multi_top_k,
+                      pistes=max(1, self.s.pistes_max) if pistes else 0)
 
     def index_status(self, groups: list[str]) -> str:
         """Réponse à « état de l'index » (documents visibles par ces groupes, progression)."""
