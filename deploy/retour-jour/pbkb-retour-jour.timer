@@ -1,0 +1,11 @@
+[Unit]
+Description=Atlas : vérifie toutes les 10 min, la nuit, si l'indexation est terminée
+
+[Timer]
+# 00:40 → 05:50 ; après, la fin du créneau (06:30) rend de toute façon le mode jour
+OnCalendar=*-*-* 00:40,50
+OnCalendar=*-*-* 01..05:00/10
+Persistent=false
+
+[Install]
+WantedBy=timers.target
