@@ -1,0 +1,8 @@
+[Unit]
+Description=Atlas : rend IA-Station au mode jour quand l'indexation de nuit est terminée
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/docker/mindnc/deploy/retour-jour/retour-jour.sh
+TimeoutStartSec=50min
