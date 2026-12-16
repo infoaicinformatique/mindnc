@@ -178,6 +178,9 @@ class Settings(BaseSettings):
     # --- Index ----------------------------------------------------------
     qdrant_url: str = "http://qdrant:6333"
     qdrant_collection: str = "palmbeach_kb"
+    # Délai (s) des requêtes à Qdrant. La bibliothèque abandonne à 5 s par défaut, trop court la nuit :
+    # pendant l'indexation, une recherche peut prendre 5 à 6 s (« ResponseHandlingException: timed out »).
+    qdrant_timeout: int = 30
     chunk_size: int = 1200
     chunk_overlap: int = 200
     top_k: int = 8

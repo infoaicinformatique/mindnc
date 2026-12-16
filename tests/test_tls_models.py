@@ -31,3 +31,11 @@ def test_ocr_test_transmet_le_certificat(tmp_path):
     ctx = _ssl.create_default_context()
     (_, c), = parse_models(["ias=local"], "https://aistation/v1", "k", {}, env={}, verify=ctx)
     assert c.http._transport._pool._ssl_context is ctx
+
+
+def test_delai_qdrant_reglable():
+    s = Settings(qdrant_url="http://qdrant:6333")
+    assert s.qdrant_timeout == 30
+    assert Services(s).store.c._client._timeout == 30
+    s = Settings(qdrant_url="http://qdrant:6333", qdrant_timeout=90)
+    assert Services(s).store.c._client._timeout == 90

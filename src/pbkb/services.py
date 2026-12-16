@@ -29,7 +29,7 @@ class Services:
     @cached_property
     def store(self) -> Store:
         url = self.s.qdrant_url
-        client = QdrantClient(location=":memory:") if url == ":memory:" else QdrantClient(url=url)
+        client = QdrantClient(location=":memory:") if url == ":memory:" else QdrantClient(url=url, timeout=self.s.qdrant_timeout)
         return Store(client, self.s.qdrant_collection)
 
     @cached_property
